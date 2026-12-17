@@ -17,6 +17,10 @@
      6. Mock watermark discipline (DEMO MOCK — FICTIONAL VENDOR everywhere,
         no standalone APPROVED badge)
      7. Every #/ route referenced exists in the ROUTES registry
+     8. Numeric sanity: for EVERY step 0-12 and every rendered metric card
+        (space-view Health tab + Overview), the card text and its data-num/
+        data-den attributes contain no 'NaN', 'Infinity' or 'undefined' —
+        non-finite aggregates must render as an em-dash placeholder (doc 18 §5)
    Exit code 0 = all checks pass.
    ========================================================================== */
 import { createRequire } from "module";
@@ -109,7 +113,7 @@ vc.on("jsdomError", e => { if (!/not implemented/i.test(String(e.message))) scri
 vc.on("error", (...a) => scriptErrors.push(a.join(" ")));
 const dom = await JSDOM.fromFile(protoPath, { runScripts: "dangerously", pretendToBeVisual: true, virtualConsole: vc });
 const win = dom.window, doc = win.document;
-await sleep(450); // initial simulated-fetch render
+await waitForRender(450); // initial simulated-fetch render (polls past timer lag)
 check("HTML parses and scripts execute without errors", scriptErrors.length === 0,
   scriptErrors.slice(0, 3).join(" | ") || "parse5 parse + both inline scripts ran clean");
 check("DOM rendered (view host populated)", (doc.querySelector("#viewHost") || {}).innerHTML?.length > 200,
@@ -118,7 +122,22 @@ check("watermark layer + persistent mock badge present",
   !!doc.querySelector(".wm-layer") && /DEMO MOCK — FICTIONAL VENDOR/.test(doc.querySelector(".mock-badge").textContent));
 
 /* helpers -------------------------------------------------------------------------- */
-async function nav(hash) { win.location.hash = hash; await sleep(340); }
+/* The prototype's simulated fetch swaps the skeleton for content on a 230ms jsdom
+   timer; under load that timer can fire later than a fixed sleep suggests. Poll
+   until the top-level skeleton (the #viewHost-leading "loading view from durable
+   projection" line — no real view starts with it) is gone, max ~2.5s. A view that
+   genuinely never renders still fails the content checks after the poll expires;
+   this only prevents slow-but-correct renders from being mistaken for missing
+   content. */
+function viewIsSkeleton() {
+  const first = (doc.querySelector("#viewHost") || {}).firstElementChild;
+  return !!first && first.classList.contains("muted") && /loading view from durable projection/.test(first.textContent || "");
+}
+async function waitForRender(settle) {
+  await sleep(settle);
+  for (let i = 0; i < 100 && viewIsSkeleton(); i++) await sleep(25);
+}
+async function nav(hash) { win.location.hash = hash; await waitForRender(340); }
 async function gotoStep(n) {
   const dot = doc.querySelector(`.step-dot[data-n="${n}"]`);
   if (!dot) { check("step dot " + n, false, "not found"); return; }
@@ -200,6 +219,38 @@ await nav("#/overview");
 const ov = host();
 check("overview metric cards carry denominators",
   /of 3 submitted artifact versions|of 1 submitted|of 2 submitted/.test(ov) && /of 5 mandatory criteria/.test(ov) && /Definition/.test(ov), "");
+
+/* ---- 8. numeric sanity sweep: every step 0-12, every metric card ------------------ */
+/* A card's aggregate may be legitimately withheld (em-dash until n>=3), but no
+   card may ever render a non-finite artifact of computation: 'NaN', 'Infinity'
+   or 'undefined' in the card text or its data-num/data-den attributes fails. */
+const BAD_NUM = /NaN|Infinity|undefined/i;
+async function numericSanitySweep() {
+  const problems = [];
+  let cardChecks = 0;
+  const surfaces = [["space-view health", "#/space-view", true], ["overview", "#/overview", false]];
+  for (let n = 0; n <= 12; n++) {
+    await gotoStep(n);
+    for (const [label, hash, wantHealth] of surfaces) {
+      await nav(hash);
+      if (wantHealth) {
+        const tab = doc.querySelector("[data-action='tab'][data-tab='health']");
+        if (tab) { tab.click(); await sleep(120); }
+      }
+      for (const el of doc.querySelectorAll(".stat")) {
+        cardChecks++;
+        const t = (el.textContent || "") + " [data-num=" + el.dataset.num + " data-den=" + el.dataset.den + "]";
+        const hit = t.match(BAD_NUM);
+        if (hit) problems.push("step " + n + " " + label + " · " + (el.dataset.metric || "?") + " renders '" + hit[0] + "'");
+      }
+    }
+  }
+  check("numeric sanity: no metric card renders NaN/Infinity/undefined at any step 0-12",
+    problems.length === 0 && cardChecks >= 60,
+    problems.length ? problems.slice(0, 5).join(" | ") : cardChecks + " metric-card renders swept across steps 0-12 (space-view health + overview) — all values finite or explicitly withheld (em-dash)");
+  return problems;
+}
+const sanityProblems = await numericSanitySweep();
 
 /* ---- guest-first + actor gating ------------------------------------------------------ */
 await gotoStep(6); await nav("#/inbox");

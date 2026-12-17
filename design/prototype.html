@@ -361,6 +361,21 @@ a:hover { text-decoration: underline; }
   .app-shell { grid-template-columns: var(--sc-nav-w) minmax(0,1fr); }
   .ledger-rail { grid-column: 1 / -1; position: static; max-height: none; border-left: 0; border-top: 1px solid var(--sc-line-1); }
 }
+/* Mid-width band 621–1000px (between the QA'd 620/1240 breakpoints): the header
+   stays one row, so each fixed-width element clamps and ellipsizes instead of
+   wrapping over the bar or pushing the page into horizontal scroll. Guest-label
+   ellipsis is the accepted trade here; the nav chip-row wrap at ≤980px below is
+   intentional storyboard behaviour (doc 18 §1.4) and is left as designed. */
+@media (min-width: 621px) and (max-width: 1000px) {
+  .app-header { gap: var(--sc-s2); }
+  .brand .sub { display: none; }
+  .goal-strip { gap: var(--sc-s2); }
+  .goal-strip .gtitle { max-width: 26vw; }
+  .goal-strip > .mono { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .goal-strip .mock-tag { display: none; }
+  .mock-badge { max-width: 32vw; overflow: hidden; text-overflow: ellipsis; }
+  .actor-select { max-width: 148px; text-overflow: ellipsis; }
+}
 @media (max-width: 980px) {
   .app-shell { grid-template-columns: minmax(0,1fr); }
   .app-nav { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--sc-line-1); display: flex; flex-wrap: wrap; gap: 4px; padding: var(--sc-s2); }
@@ -789,7 +804,18 @@ const $ = (s, r) => (r || document).querySelector(s);
 const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
 const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
 const t2s = t => { const m = /(\d\d):(\d\d):(\d\d)/.exec(t || ""); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) : 0; };
-const fmtDur = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60), r = s % 60; return m > 0 ? m + "m " + (r < 10 ? "0" : "") + r + "s" : r + "s"; };
+const fmtDur = s => {
+  if (typeof s !== "number" || !Number.isFinite(s)) return "—"; /* hard guard: a non-finite duration renders as an em-dash, never NaN/Infinity */
+  s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60), r = s % 60; return m > 0 ? m + "m " + (r < 10 ? "0" : "") + r + "s" : r + "s"; };
+/* Numeric-sanity guard (doc 18 §5): any non-finite computed value renders as an
+   em-dash placeholder. Word-bounded so ordinary prose can never trip it. */
+const NON_FINITE = /(^|[^A-Za-z])(NaN|-?Infinity|undefined)(?![A-Za-z])/;
+const finiteOrDash = v => {
+  if (v == null) return "—";
+  if (typeof v === "number") return Number.isFinite(v) ? v : "—";
+  return NON_FINITE.test(String(v)) ? "—" : v;
+};
+const median = a => { const s = a.slice().sort((x, y) => x - y); const m = s.length >> 1; return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2; };
 
 const FIXTURE_NOW = { 0: "—", 1: "13:02:47Z", 2: "13:11:34Z", 3: "13:15:16Z", 4: "13:23:55Z", 5: "13:28:02Z", 6: "13:31:09Z", 7: "13:37:14Z", 8: "13:44:52Z", 9: "13:49:02Z", 10: "13:55:22Z", 11: "14:01:30Z", 12: "14:12:30Z" };
 const now = () => FIXTURE_NOW[app.step];
@@ -860,8 +886,18 @@ function ackLatency() {
 }
 function metrics3() {
   const comp = completeness(), ack = ackLatency();
-  const blocks = blockedTasks().map(t => { const w = blockWindow(t); return { task: t.key, dur: fmtDur(w.dur), ongoing: true, since: w.start }; });
-  const resolved = (app.step >= 10 ? [{ task: "T-201", dur: "24m 13s", from: "13:31:09Z", to: "13:55:22Z" }] : []).concat(app.step >= 12 ? [{ task: "T-401", dur: "54m 08s", from: "13:11:34Z", to: "14:05:42Z" }] : []);
+  /* Per-task required-block instances. Ongoing blocks carry a numeric elapsed
+     (seconds since the block event); resolved windows carry blocked→unblocked.
+     The aggregate (median across instances) is withheld until n≥3 — until then
+     the individual values + count carry the card (doc 18 §5, doc 05 §5C). */
+  const blocks = blockedTasks().map(t => { const w = blockWindow(t) || {}; return { task: t.key, durSec: typeof w.dur === "number" && Number.isFinite(w.dur) ? w.dur : null, dur: fmtDur(w && w.dur), ongoing: true, since: w.start }; });
+  const resolved = (app.step >= 10 ? [{ task: "T-201", durSec: t2s("13:55:22Z") - t2s("13:31:09Z"), dur: "24m 13s", from: "13:31:09Z", to: "13:55:22Z" }] : []).concat(app.step >= 12 ? [{ task: "T-401", durSec: t2s("14:05:42Z") - t2s("13:11:34Z"), dur: "54m 08s", from: "13:11:34Z", to: "14:05:42Z" }] : []);
+  const nBlocks = blocks.length + resolved.length;
+  const blockedSamples = nBlocks === 0
+    ? "n=0 · nothing to measure yet — no required-block instances recorded (a fabricated 0s would imply measurement)"
+    : [blocks.map(b => b.task + " ongoing since " + b.since + " · elapsed " + b.dur).join(" · "),
+       resolved.map(r => r.task + " resolved: " + r.dur + " (" + r.from + " → " + r.to + ")").join(" · "),
+       "n=" + nBlocks + (nBlocks < 3 ? " · individual values shown (aggregate withheld until n\u22653)" : " · median of " + nBlocks + " block instances")].filter(Boolean).join(" · ");
   return {
     ack: { id: "ack-latency",
       label: "Acknowledgement latency",
@@ -872,10 +908,10 @@ function metrics3() {
       fresh: now() + " · cursor " + lastSeq() },
     blocked: { id: "blocked-duration",
       label: "Blocked duration",
-      value: blocks.length ? fmtDur(blocks[0].dur) : (resolved.length ? resolved[0].dur : "0s"),
-      num: blocks.length, den: blocks.length + resolved.length, denLabel: " of " + (blocks.length + resolved.length) + " required-block instances",
+      value: nBlocks >= 3 ? fmtDur(median(blocks.map(b => b.durSec).concat(resolved.map(r => r.durSec)))) : "—",
+      num: blocks.length, den: nBlocks, denLabel: " of " + nBlocks + " required-block instances" + (nBlocks < 3 && nBlocks > 0 ? " (aggregate withheld until n\u22653)" : ""),
       def: "Time a task remains blocked by an unresolved required dependency (task.blocked → task.unblocked). Ongoing blocks show elapsed since the block event.",
-      samples: [blocks.map(b => b.task + " ongoing since " + b.since + " · elapsed " + b.dur).join(" · "), resolved.map(r => r.task + " resolved: " + r.dur + " (" + r.from + " → " + r.to + ")").join(" · "), "n=" + (blocks.length + resolved.length) + (blocks.length + resolved.length < 3 ? " · individual values shown (median withheld until n\u22653)" : "")].filter(Boolean).join(" · ") || "no blocked tasks",
+      samples: blockedSamples,
       fresh: now() + " · cursor " + lastSeq() },
     comp: { id: "evidence-completeness",
       label: "Evidence completeness",
@@ -920,10 +956,15 @@ function statusChipForTask(t) { const s = taskState(t); return s === "blocked" ?
 function goalStatusChip() { if (app.step === 0) return CHIP_NEUTRAL("no goal"); if (app.step === 1) return CHIP_ACTIVE("active"); if (app.step >= 12) return CHIP_OK("completed"); return CHIP_ACTIVE("active"); }
 
 function metricCard(m) {
-  return "<div class='stat' data-metric='" + m.id + "' data-num='" + m.num + "' data-den='" + m.den + "'>" +
-    "<div class='stat-top'><span class='stat-label'>" + esc(m.label) + "</span><span class='stat-fresh'>as of " + esc(m.fresh) + "</span></div>" +
-    "<div class='stat-val'>" + esc(m.value) + "<span class='stat-den'>" + esc(m.denLabel) + "</span></div>" +
-    "<div class='stat-samples'>" + esc(m.samples) + "</div>" +
+  /* Hard numeric-sanity guard: every computed field passes through finiteOrDash,
+     so a non-finite value can never reach the DOM as 'NaN'/'Infinity'/'undefined' —
+     it renders as an em-dash placeholder (doc 18 §5). */
+  const val = finiteOrDash(m.value), num = finiteOrDash(m.num), den = finiteOrDash(m.den);
+  const denL = finiteOrDash(m.denLabel), samp = finiteOrDash(m.samples), fr = finiteOrDash(m.fresh);
+  return "<div class='stat' data-metric='" + m.id + "' data-num='" + num + "' data-den='" + den + "'>" +
+    "<div class='stat-top'><span class='stat-label'>" + esc(m.label) + "</span><span class='stat-fresh'>as of " + esc(fr) + "</span></div>" +
+    "<div class='stat-val'>" + esc(val) + "<span class='stat-den'>" + esc(denL) + "</span></div>" +
+    "<div class='stat-samples'>" + esc(samp) + "</div>" +
     "<div class='stat-def'><b>Definition.</b> " + esc(m.def) + " <b>Never a bare number:</b> numerator/denominator, sample size and freshness are part of the value (frozen metric definitions, product-definitions §6).</div>" +
     "</div>";
 }

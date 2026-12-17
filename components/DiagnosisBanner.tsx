@@ -1,0 +1,46 @@
+import type { ReactNode } from "react";
+
+/**
+ * Diagnosis banner (SC-15, doc 05 §6, doc 18 §2.3): a rule-based statement of
+ * what is blocking the goal — severity, affected objects (mono ids), since-time,
+ * last event, recommended action. No ETA is ever fabricated.
+ *
+ * tone "waiting"  → something is blocked or awaiting input (◆)
+ * tone "resolved" → the block cleared / no open blockers (●)
+ * tone "failed"   → explicit failure state (■)
+ */
+export type DiagnosisTone = "waiting" | "resolved" | "failed";
+
+export interface DiagnosisBannerProps {
+  tone: DiagnosisTone;
+  glyph: string;
+  severity: string;
+  children: ReactNode;
+  meta: string;
+  action?: string | null;
+}
+
+export function DiagnosisBanner({
+  tone,
+  glyph,
+  severity,
+  children,
+  meta,
+  action,
+}: DiagnosisBannerProps) {
+  return (
+    <div className={`diagnosis${tone === "waiting" ? "" : ` ${tone}`}`} role="status">
+      <span className="d-glyph" aria-hidden="true">
+        {glyph}
+      </span>
+      <div>
+        <div className="d-sev">
+          <b>{severity}</b>
+        </div>
+        <div className="d-body">{children}</div>
+        <div className="d-meta">{meta}</div>
+        {action ? <div className="d-action">{action}</div> : null}
+      </div>
+    </div>
+  );
+}

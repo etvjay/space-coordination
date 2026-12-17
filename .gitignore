@@ -8,5 +8,6 @@ dist/
 .DS_Store
 .vercel
 .supabase
+supabase/.temp/
 coverage/
 *.tsbuildinfo

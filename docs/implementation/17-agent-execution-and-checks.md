@@ -1,13 +1,18 @@
 # 17 — Agent Execution and Deterministic Checks
 
-**Status:** implemented and unit-tested offline, 17 December 2026 (PILOT seat).
+**Status:** Phase 1 (offline modules) implemented and unit-tested offline, 17 December 2026
+(PILOT seat). Phase 2 (execution / verification / acceptance routes + orchestrator) completed
+17 December 2026 (PILOT seat) — contracts in §5–§8, divergence record in §9, evidence in §10.
 **Scope:** `lib/fireworks/client.ts`, `lib/agents/due-diligence.ts`, `lib/checks/**`,
-`tests/**`, `scripts/smoke-live.ts`. No app routes, UI, database migrations or fixtures were
-modified by this work.
+`lib/execution/orchestrator.ts`, `lib/api/execution-handlers.ts`,
+`app/api/v1/**` (thin route wrappers), `tests/execution*.test.ts`,
+`tests/helpers/execution-store.ts`, `scripts/smoke-live.ts`. No database migrations, UI or
+fixtures were modified by this work.
 
 This document freezes the agent output schema, the deterministic check set and its formulas,
-the retry/idempotency design, and the verification evidence. Everything below is
-`LOCAL_PASS` (offline mock transport) unless explicitly labelled otherwise.
+the retry/idempotency design, the Phase-2 route contracts, and the verification evidence.
+Everything below is `LOCAL_PASS` (offline mock transport; the PGlite file runs the real
+migration in-process) unless explicitly labelled otherwise.
 
 ## 1. Frozen Due Diligence output schema (`due_diligence_findings_v1`)
 
@@ -250,7 +255,133 @@ checks (deps: `zod`, dev: `vitest`, `typescript`, `@types/node`). Other seats ha
 extended `package.json` (Next.js, unpdf, React); `tsc --noEmit` and `vitest run` stay green
 with those additions. Reuse rather than replace these files.
 
-## 5. Honest limits
+## 5. Phase-2 route contract: `POST …/tasks/{taskId}/executions` (`task.execute`)
+
+`app/api/v1/goals/[goalId]/source-spaces/[sourceSpaceId]/tasks/[taskId]/executions/route.ts`
+binds route params to `startExecutionHandler` (`lib/api/execution-handlers.ts`); the handler
+owns all HTTP semantics, the orchestrator (`lib/execution/orchestrator.ts`) owns the flow.
+
+- **Request:** empty JSON object (`.strict()` — unknown fields → 422 `VALIDATION_FAILED`);
+  `Idempotency-Key` header required (400 `IDEMPOTENCY_KEY_REQUIRED` / `IDEMPOTENCY_KEY_INVALID`);
+  path params must be UUIDs (400 `INVALID_PATH_PARAM`). Capability `task.execute`.
+- **Store surface:** `ExecutionStore` (lib/store/types.ts). A configured store that does not
+  implement it answers **501 `EXECUTION_STORE_NOT_IMPLEMENTED`** with `details.store_kind`
+  (the scaffold mock store is `mock`: goals/spaces/documents only). The live Postgres store
+  implements the surface.
+- **Pre-flight domain guards (from the store, mirrored by the orchestrator):** 404
+  `TASK_NOT_FOUND`; 422 `TASK_NOT_EXECUTABLE` (status not ready/in_progress); 422
+  `TASK_HAS_NO_MANDATE`; 404 `MANDATE_NOT_FOUND`; 422 `MANDATE_NOT_ACTIVE` (status or expiry);
+  422 `MANDATE_SCOPE_DENIED` (space mismatch, denied/missing `task.execute`, model not in
+  `allowed_models`, or scope authorizing an unknown document); 404 `GOAL_NOT_FOUND`; 422
+  `TASK_RUBRIC_EMPTY`.
+- **Authorized inputs:** goal documents with completed extraction, further restricted by the
+  mandate's `scope_json.authorized_document_ids` when present. The prompt carries the REAL
+  document ids/pages (the model can only cite what it was given — and `DOCUMENT_UNAUTHORIZED`
+  fails anything else at verification time).
+- **Success 201:** `data.execution` (status `completed`, provider `fireworks`, requested +
+  served model, `provider_request_id`, provider-reported `input_tokens`/`output_tokens`/
+  `cost_usd`, `duration_ms`, `execution_mode: "inline"`, `simulated`), `data.artifact_version`
+  (DRAFT, `version_number` appended per artifact, `content_sha256` of the stored draft JSON),
+  `data.evidence_ids` (candidate rows, stored UNVALIDATED — see §9), `events`:
+  `execution.created`, `execution.started`, `artifact.created` (first version only),
+  `artifact_version.created`, `evidence.recorded`, `execution.completed`.
+- **Provider/output failure is a RECORDED outcome, not a 5xx:** the command succeeded at
+  recording a failed execution → **200** with `data.execution.status = "failed"`,
+  `data.execution.error_code` = the stable error class (`FIREWORKS_HTTP_RETRYABLE`,
+  `FIREWORKS_HTTP_NON_RETRYABLE`, `FIREWORKS_BUDGET_EXHAUSTED`, the agent module's
+  `DUE_DILIGENCE_OUTPUT_*` codes, or `EXECUTION_UNEXPECTED_ERROR`),
+  `error_message_safe` (no key/prompt/provider body), `finished_at` set, `artifact_version:
+  null`, `evidence_ids: []`, events `execution.created/started/failed` and NO
+  `artifact_version.created`. The idempotency key is consumed, so a same-key retry REPLAYS the
+  failed execution (no second provider call — verified in tests); a NEW key starts a new
+  execution.
+- **Idempotency:** same key + same request hash (path + body) → replay with
+  `Idempotent-Replayed: true`; same key + different hash → 409 `IDEMPOTENCY_KEY_REUSED`.
+
+## 6. Inline-execution disclosure (queue = documented production path, NOT the demo path)
+
+The demo runs the Fireworks call **inline inside the route handler**, within the client's
+60 s total budget (45 s per request, ≤ 3 transport attempts — §2.1). The provider
+`Idempotency-Key` is `spacecoord-exec-{executionId}` — minted from the execution row, stable
+across transport retries, distinct per repair attempt — and the command-level
+`Idempotency-Key` header is what dedupes the whole command in `idempotency_keys`.
+
+**QStash (Upstash) dispatch is the documented production path** (docs/implementation/04 §6
+and doc 12): in production the route enqueues and a worker executes, lifting the serverless
+~60 s request ceiling and removing model latency from the request path. The demo
+deliberately does NOT use it — no queue dependency, no inbound webhook route, a fully
+deterministic offline test path. This is a disclosed limit of the inline path, not an
+omission: `execution_mode` records `"inline"` on every demo execution row so the mode is
+auditable per row; a queued implementation records `"queued"`.
+
+## 7. Phase-2 route contract: `POST /api/v1/artifact-versions/{versionId}/verification-runs`
+
+- **Request:** empty strict body, `Idempotency-Key` required, capability `verification.run`,
+  UUID path param. 404 `ARTIFACT_VERSION_NOT_FOUND` for an unknown version.
+- **What runs:** ONLY the deterministic check set of §3 — `CHECK_SET_ID
+  "spacecoord-deterministic-evidence-checks"`, `CHECK_SET_REVISION "v1"` — against the STORED
+  evidence rows and the extracted pages of the cited documents. Zero model calls, zero
+  network. The rubric is the GOAL's frozen `definition_of_done` (`criteria_revision`), the
+  same rubric acceptance decisions reference, so coverage numbers are comparable across runs.
+- **201 response:** `data.verification_run` (id, result, check_set_id/revision, findings),
+  `data.result` ∈ `passed` (every candidate valid) / `failed` (≥ 1 invalid) / `inconclusive`
+  (zero evidence candidates) / `error` (version reference check failed),
+  `data.findings` (per-candidate `valid`, `failed_checks[]`, `checks[]` with the real codes —
+  `QUOTE_NOT_FOUND`, `PAGE_OUT_OF_RANGE`, `PAGE_INVALID`, `QUOTE_EMPTY`, `CRITERION_UNKNOWN`,
+  `DOCUMENT_UNAUTHORIZED`, `EVIDENCE_TYPE_UNSUPPORTED`, `ARTIFACT_VERSION_NOT_FOUND`),
+  `data.completeness` (§3.1: numerator/denominator/value, covered/uncovered/excluded ids),
+  **`data.sets_acceptance: false` always**, and `data.note` = `VERIFICATION_NOTE`.
+- **Verification NEVER sets, implies or records acceptance** (product-definitions §6:
+  coverage ≠ validation ≠ acceptance). It records check outcomes on the evidence set and
+  nothing else; acceptance is a separate human-owned command (§8).
+- Candidate rows are stored unvalidated at execution time so a hallucinated citation is
+  RECORDED AS FAILING here (the demo's failure path: real quote, wrong page →
+  `PAGE_OUT_OF_RANGE`, numerator drops) rather than silently dropped. See §9 for the live-DB
+  divergence this creates.
+- Event: `verification_run.recorded`. The store enforces `completed_at >= started_at`
+  (migration 001 `verification_runs` check).
+
+## 8. Phase-2 route contract: `POST /api/v1/artifact-versions/{versionId}/acceptance`
+
+- **Request body (strict):** `{ decision: "accepted" | "revision_requested" | "rejected",
+  reason: 1–4000 chars, verification_run_id?: UUID }`. Unknown fields — e.g. a smuggled
+  `reviewer_principal_id` — are rejected with 422 `VALIDATION_FAILED`; per the shared zod
+  error contract (`lib/api/http.ts` `formatZodIssues`, pinned by `tests/api.http.test.ts`)
+  zod 3 emits ONE root-level issue for a `.strict()` unknown key: `code
+  "unrecognized_keys"`, `path "(root)"`, the offending key named in `message`. The reviewer
+  identity ALWAYS comes from the session principal, never the body.
+- **Agent principals are rejected BEFORE any store/DB write:** 403
+  `ACCEPTANCE_REVIEWER_NOT_HUMAN` with `details.principal_type: "agent"` — the route mirrors
+  the migration-001 `acceptance_decision_guard` trigger ("Model cannot accept itself") so the
+  failure is a fast 403 instead of a DB exception; the store re-checks transactionally
+  (defence in depth), and `tests/execution.db-triggers.pglite.test.ts` proves the trigger
+  rejects agent reviewers independently of the route.
+- **State guards:** version must be `submitted` or `under_review` → else 409
+  `ARTIFACT_VERSION_STATE_INVALID` with `details.current_status`; a referenced
+  `verification_run_id` must belong to the SAME version → else 422
+  `ACCEPTANCE_VERIFICATION_MISMATCH` (both route-level and trigger-level).
+- **201 response:** `data.acceptance_decision` (decision, `reviewer_principal_id` from the
+  session, `criteria_revision` from the goal, `verification_run_id`), `data.artifact_version`
+  with the status advanced by the decision (`accepted` / `rejected` /
+  `revision_requested`), event `acceptance.decision.recorded`. Only the STATUS column
+  changes — exactly what the migration's `protect_submitted_artifact_version` trigger
+  permits; content/provenance are immutable after submission (pinned by the PGlite test).
+
+## 9. Known divergence: `evidence_document_page_fk` (mock harness vs live DB)
+
+Migration 001 requires `(document_id, page_number)` to exist in `document_pages` at INSERT
+time. The demo's hallucination-detection path needs the opposite: the candidate row citing a
+non-existent page must be STORED so the verification run can RECORD `PAGE_OUT_OF_RANGE`
+against it. The in-memory `ExecutionTestStore` (tests/helpers/execution-store.ts) therefore
+deliberately does NOT enforce that FK; `tests/execution.db-triggers.pglite.test.ts` pins the
+live-DB behaviour (insert → `violates foreign key constraint "evidence_document_page_fk"`).
+
+The live store must not adopt the mock-harness semantics. The Captain owns the
+reconciliation: validate-before-insert (rejected candidates recorded out-of-band), a
+`rejected_candidates` side table, or migration 002. Until decided, the divergence is
+recorded here and in both test files.
+
+## 10. Honest limits
 
 - **Only `document_quote` anchors are implemented.** Code (repository/commit/file/line),
   spreadsheet, API (endpoint/request/response/execution id), dataset and test anchors are
@@ -262,9 +393,11 @@ with those additions. Reuse rather than replace these files.
   true, authentic, current, legally enforceable or correctly interpreted. Human review and
   acceptance remain separate and human-owned.
 - **Agent output is never verified by itself.** `runDueDiligenceAnalysis` always returns a
-  `draft` artifact with `verified: false` and `evidence_status: "unvalidated"`. Evidence rows
-  should be created only after `evaluateEvidenceSet` passes; verification runs and acceptance
-  decisions belong to separate commands/other seats.
+  `draft` artifact with `verified: false` and `evidence_status: "unvalidated"`. In the
+  Phase-2 flow the DRAFT version's candidate evidence rows are stored unvalidated (§9) and
+  the separate verification command (§7) records which candidates pass or fail; acceptance
+  (§8) is a further, separate, human-owned command. Nothing in the agent module itself
+  submits, verifies or accepts.
 - **No live call in this environment.** All 61 tests use an injected mock transport; the
   smoke script skipped because `FIREWORKS_API_KEY` is unset. The Captain's separate wire test
   (2026-12-17) established `auto` + `response_format json_schema` + `x-firerouter-served-model`
@@ -277,6 +410,50 @@ with those additions. Reuse rather than replace these files.
 - **Punctuation is not normalized.** Doc 04 suggests conservative Unicode punctuation +
   whitespace normalization; this implementation normalizes whitespace only so an altered
   quote cannot pass as verbatim. This is stricter than doc 04's suggestion, deliberately.
-- **No DB/API/UI integration in this seat.** No routes, schema migrations or fixtures were
-  created or changed; wiring into executions, artifacts and verification runs is left to the
-  owning seats.
+- **No DB migrations or UI in this seat.** Phase 2 added the execution/verification/acceptance
+  routes, orchestrator and their tests (§5–§8) against the EXISTING migration 001 and the
+  `ExecutionStore` interface; store implementations (live Postgres) and all UI are other
+  seats' files and were not touched. `tests/helpers/execution-store.ts` is a test-only
+  in-memory harness, not a store implementation, and documents its deliberate §9 divergence.
+- **PGlite boot is slow on this container** (~60–210 s to instantiate the WASM Postgres and
+  apply migration 001), so `tests/execution.db-triggers.pglite.test.ts` carries an explicit
+  300 s `beforeAll` timeout; the vitest default 10 s hook timeout fails the file at collect
+  time. Bedrock's `tests/live-store.pglite.test.ts` recreates the harness per `beforeEach`
+  and hits the same ceiling on this box — owned by that seat, noted here for the Captain's
+  full-suite gate.
+
+## 11. Phase-2 verification (real command output, 17 December 2026)
+
+File-scoped runs only (the Captain owns the full-suite gate). Zero real API calls: every
+Fireworks call goes through the injected mock transport; the PGlite file runs the real
+migration in-process.
+
+```text
+$ npx vitest run tests/execution.routes.test.ts
+ ✓ tests/execution.routes.test.ts (13 tests) 1603ms
+ Test Files  1 passed (1)
+      Tests  13 passed (13)
+
+$ npx vitest run tests/execution.db-triggers.pglite.test.ts
+ ✓ tests/execution.db-triggers.pglite.test.ts (15 tests) 211208ms
+ Test Files  1 passed (1)
+      Tests  15 passed (15)
+
+$ npx tsc --noEmit
+(exit code 0, no diagnostics)
+```
+
+Coverage highlights: full happy path (task → execution → DRAFT version → evidence rows →
+verification `passed` 3/5 → submit → human acceptance, ledger order pinned); wrong-page
+hallucination (`PAGE_OUT_OF_RANGE`, completeness 2/5); agent reviewer 403 BEFORE the store
+(0 store calls); Fireworks 500 ×3 attempts → recorded `failed` execution with
+`FIREWORKS_HTTP_RETRYABLE`, no artifact version, same-key replay without new provider calls;
+idempotent replay; mandate/state/404/422/409/501 guard rails; DB-level trigger proof for
+agent-reviewer rejection, immutability (content, draft-transition, delete, append-only
+ledger), submission guards (`submitted_at`, unique version number) and the failed-execution
+shape (`finished_at` + error class).
+
+**Route-level `lib/store/types.ts` additions needed beyond the landed `ExecutionStore`
+surface: none.** The one foreseeable additive addition is `submitArtifactVersion` when the
+`artifact.submit` route is built (today only the test harness stands in for it); it belongs
+to that route's owner.

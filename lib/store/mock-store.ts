@@ -12,6 +12,11 @@ import type {
   CommandContext,
   CommandResult,
   CoordinationRequestRecord,
+  DocumentCreateInput,
+  DocumentExtractionStatus,
+  DocumentExtractionUpdate,
+  DocumentPageRecord,
+  DocumentRecord,
   DomainEventRecord,
   EventPage,
   GoalRecord,
@@ -26,11 +31,14 @@ import type {
   GoalCreateInput,
   SourceSpaceCreateInput,
 } from "../validation/schemas";
+import { storageBackendFromKey } from "../storage/keys";
 
 interface MockState {
   goals: Map<string, GoalRecord>;
   sourceSpaces: Map<string, SourceSpaceRecord>;
   coordinationRequests: Map<string, CoordinationRequestRecord>;
+  documents: Map<string, DocumentRecord>;
+  documentPages: Map<string, DocumentPageRecord[]>;
   events: DomainEventRecord[];
   eventSeq: number;
 }
@@ -45,6 +53,8 @@ function getState(): MockState {
       goals: new Map(),
       sourceSpaces: new Map(),
       coordinationRequests: new Map(),
+      documents: new Map(),
+      documentPages: new Map(),
       events: [],
       eventSeq: 0,
     };
@@ -59,6 +69,8 @@ export function resetMockStore(): void {
   state.goals.clear();
   state.sourceSpaces.clear();
   state.coordinationRequests.clear();
+  state.documents.clear();
+  state.documentPages.clear();
   state.events.length = 0;
   state.eventSeq = 0;
 }
@@ -76,6 +88,10 @@ interface NewEvent {
   sourceSpaceId?: string | null;
   targetSpaceId?: string | null;
   data: Record<string, unknown>;
+  actorType?: "human" | "agent" | "system";
+  actorPrincipalId?: string | null;
+  idempotencyKey?: string | null;
+  traceId?: string;
 }
 
 function appendEvent(state: MockState, input: NewEvent): DomainEventRecord {
@@ -89,15 +105,57 @@ function appendEvent(state: MockState, input: NewEvent): DomainEventRecord {
     goal_id: input.goalId,
     source_space_id: input.sourceSpaceId ?? null,
     target_space_id: input.targetSpaceId ?? null,
-    actor_principal_id: input.ctx.principalId,
-    actor_type: "human",
+    actor_principal_id:
+      input.actorPrincipalId === undefined ? input.ctx.principalId : input.actorPrincipalId,
+    actor_type: input.actorType ?? "human",
     event_type: input.eventType,
     aggregate_type: input.aggregateType,
     aggregate_id: input.aggregateId,
-    trace_id: input.ctx.traceId,
+    trace_id: input.traceId ?? input.ctx.traceId,
     correlation_id: null,
     causation_id: null,
-    idempotency_key: input.ctx.idempotencyKey,
+    idempotency_key:
+      input.idempotencyKey === undefined ? input.ctx.idempotencyKey : input.idempotencyKey,
+    visibility: "goal_participants",
+    data: input.data,
+    occurred_at: timestamp,
+    recorded_at: timestamp,
+    simulated: true,
+  };
+  state.events.push(event);
+  return event;
+}
+
+function appendSystemEvent(
+  state: MockState,
+  input: {
+    organizationId: string;
+    goalId: string;
+    eventType: string;
+    aggregateType: string;
+    aggregateId: string;
+    data: Record<string, unknown>;
+  },
+): DomainEventRecord {
+  const timestamp = nowIso();
+  state.eventSeq += 1;
+  const event: DomainEventRecord = {
+    event_id: crypto.randomUUID(),
+    event_seq: state.eventSeq,
+    schema_version: "1.0",
+    organization_id: input.organizationId,
+    goal_id: input.goalId,
+    source_space_id: null,
+    target_space_id: null,
+    actor_principal_id: null,
+    actor_type: "system",
+    event_type: input.eventType,
+    aggregate_type: input.aggregateType,
+    aggregate_id: input.aggregateId,
+    trace_id: crypto.randomUUID(),
+    correlation_id: null,
+    causation_id: null,
+    idempotency_key: null,
     visibility: "goal_participants",
     data: input.data,
     occurred_at: timestamp,
@@ -391,6 +449,269 @@ function createMockStore(): SpaceCoordStore {
         },
         event_cursor: lastEvent ? lastEvent.event_seq : null,
       };
+    },
+
+    async createDocument(
+      goalId: string,
+      input: DocumentCreateInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<DocumentRecord>> {
+      const state = getState();
+      const goal = state.goals.get(goalId);
+      if (!goal) {
+        throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+          goal_id: goalId,
+        });
+      }
+      const sourceSpaceId = input.source_space_id ?? null;
+      if (sourceSpaceId !== null) {
+        const space = state.sourceSpaces.get(sourceSpaceId);
+        if (!space) {
+          throw new StoreError(
+            "SOURCE_SPACE_NOT_FOUND",
+            "Source Space not found or not visible.",
+            404,
+            { source_space_id: sourceSpaceId },
+          );
+        }
+        if (space.goal_id !== goalId) {
+          throw new StoreError(
+            "SOURCE_SPACE_GOAL_MISMATCH",
+            "source_space_id must reference a Source Space in the same Goal Space.",
+            422,
+            { source_space_id: sourceSpaceId, goal_id: goalId },
+          );
+        }
+      }
+
+      const existing = [...state.documents.values()].find(
+        (doc) => doc.goal_id === goalId && doc.content_sha256 === input.content_sha256,
+      );
+      if (existing) {
+        const uploadEvent = state.events.find(
+          (event) =>
+            event.aggregate_type === "document" &&
+            event.aggregate_id === existing.id &&
+            event.event_type === "document.uploaded",
+        );
+        const event =
+          uploadEvent ??
+          appendSystemEvent(state, {
+            organizationId: existing.organization_id,
+            goalId: existing.goal_id,
+            eventType: "document.uploaded",
+            aggregateType: "document",
+            aggregateId: existing.id,
+            data: {
+              goal_id: existing.goal_id,
+              document_id: existing.id,
+              original_filename: existing.original_filename,
+              content_sha256: existing.content_sha256,
+              byte_size: existing.byte_size,
+              extraction_status: existing.extraction_status,
+              deduplicated: true,
+              simulated: true,
+            },
+          });
+        const existingWithCount = {
+          ...existing,
+          page_count: state.documentPages.get(existing.id)?.length ?? 0,
+        };
+        return { data: clone(existingWithCount), event: clone(event) };
+      }
+
+      const timestamp = nowIso();
+      const document: DocumentRecord = {
+        id: crypto.randomUUID(),
+        organization_id: ctx.organizationId,
+        goal_id: goalId,
+        source_space_id: sourceSpaceId,
+        original_filename: input.original_filename,
+        content_type: input.content_type,
+        byte_size: input.byte_size,
+        storage_key: input.storage_key,
+        storage_backend: storageBackendFromKey(input.storage_key),
+        content_sha256: input.content_sha256,
+        extraction_status: "pending",
+        extraction_error: null,
+        uploaded_by_principal_id: ctx.principalId,
+        page_count: 0,
+        created_at: timestamp,
+        simulated: true,
+      };
+      state.documents.set(document.id, document);
+      state.documentPages.set(document.id, []);
+      const event = appendEvent(state, {
+        ctx,
+        goalId,
+        eventType: "document.uploaded",
+        aggregateType: "document",
+        aggregateId: document.id,
+        sourceSpaceId: document.source_space_id,
+        data: {
+          goal_id: goalId,
+          document_id: document.id,
+          original_filename: document.original_filename,
+          content_sha256: document.content_sha256,
+          byte_size: document.byte_size,
+          extraction_status: document.extraction_status,
+          source_space_id: document.source_space_id,
+          simulated: true,
+        },
+      });
+      return { data: clone(document), event: clone(event) };
+    },
+
+    async getDocument(documentId: string): Promise<DocumentRecord | null> {
+      const state = getState();
+      const document = state.documents.get(documentId);
+      if (!document) return null;
+      return clone({
+        ...document,
+        page_count: state.documentPages.get(documentId)?.length ?? 0,
+      });
+    },
+
+    async listDocuments(goalId: string): Promise<DocumentRecord[]> {
+      const state = getState();
+      if (!state.goals.has(goalId)) {
+        throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+          goal_id: goalId,
+        });
+      }
+      return [...state.documents.values()]
+        .filter((document) => document.goal_id === goalId)
+        .sort((a, b) =>
+          a.created_at === b.created_at
+            ? a.id.localeCompare(b.id)
+            : b.created_at.localeCompare(a.created_at),
+        )
+        .map((document) =>
+          clone({
+            ...document,
+            page_count: state.documentPages.get(document.id)?.length ?? 0,
+          }),
+        );
+    },
+
+    async getDocumentPages(documentId: string): Promise<DocumentPageRecord[]> {
+      const pages = getState().documentPages.get(documentId) ?? [];
+      return pages
+        .slice()
+        .sort((a, b) => a.page_number - b.page_number)
+        .map((page) => clone(page));
+    },
+
+    async updateDocumentExtraction(
+      documentId: string,
+      update: DocumentExtractionUpdate,
+    ): Promise<DocumentRecord | null> {
+      const state = getState();
+      const document = state.documents.get(documentId);
+      if (!document) return null;
+      const oldStatus = document.extraction_status;
+      const oldError = document.extraction_error;
+
+      if (update.status === "processing") {
+        document.extraction_status = "processing";
+        document.extraction_error = null;
+        return clone({
+          ...document,
+          page_count: state.documentPages.get(documentId)?.length ?? 0,
+        });
+      }
+
+      if (update.status === "completed") {
+        if (!Array.isArray(update.pages) || update.pages.length === 0) {
+          throw new StoreError(
+            "VALIDATION_FAILED",
+            "Completed extraction requires at least one page row.",
+            422,
+            { document_id: documentId },
+          );
+        }
+        const seen = new Set<number>();
+        const existingPages = state.documentPages.get(documentId) ?? [];
+        const byNumber = new Map(existingPages.map((page) => [page.page_number, page]));
+        const timestamp = nowIso();
+        for (const page of update.pages) {
+          if (
+            !Number.isInteger(page.page_number) ||
+            page.page_number < 1 ||
+            seen.has(page.page_number)
+          ) {
+            throw new StoreError(
+              "VALIDATION_FAILED",
+              "Page numbers must be unique positive integers (one-based).",
+              422,
+              { document_id: documentId, page_number: page.page_number },
+            );
+          }
+          seen.add(page.page_number);
+          const existing = byNumber.get(page.page_number);
+          if (existing) {
+            existing.extracted_text = page.extracted_text;
+          } else {
+            byNumber.set(page.page_number, {
+              id: crypto.randomUUID(),
+              document_id: documentId,
+              page_number: page.page_number,
+              extracted_text: page.extracted_text,
+              created_at: timestamp,
+              simulated: true,
+            });
+          }
+        }
+        const pages = [...byNumber.values()].sort((a, b) => a.page_number - b.page_number);
+        state.documentPages.set(documentId, pages);
+        document.extraction_status = "completed";
+        document.extraction_error = null;
+        document.page_count = pages.length;
+        if (oldStatus !== "completed") {
+          appendSystemEvent(state, {
+            organizationId: document.organization_id,
+            goalId: document.goal_id,
+            eventType: "document.extraction_completed",
+            aggregateType: "document",
+            aggregateId: documentId,
+            data: {
+              document_id: documentId,
+              goal_id: document.goal_id,
+              extraction_status: "completed",
+              page_count: pages.length,
+              simulated: true,
+            },
+          });
+        }
+        return clone({ ...document, page_count: pages.length });
+      }
+
+      const errorText =
+        typeof update.error === "string" && update.error.trim() !== ""
+          ? update.error.trim().slice(0, 500)
+          : "Document extraction failed without a detailed error.";
+      document.extraction_status = update.status as DocumentExtractionStatus;
+      document.extraction_error = errorText;
+      if (oldStatus !== update.status || oldError !== errorText) {
+        appendSystemEvent(state, {
+          organizationId: document.organization_id,
+          goalId: document.goal_id,
+          eventType: "document.extraction_failed",
+          aggregateType: "document",
+          aggregateId: documentId,
+          data: {
+            document_id: documentId,
+            goal_id: document.goal_id,
+            extraction_status: update.status,
+            error: errorText,
+            simulated: true,
+          },
+        });
+      }
+      return clone({
+        ...document,
+        page_count: state.documentPages.get(documentId)?.length ?? 0,
+      });
     },
   };
 }

@@ -7,10 +7,11 @@
  *     every screen shows the banner `MOCK MODE — no live backend configured`.
  *   - "live": every required live-backend variable is present.
  *
- * Honest-limits note: this scaffold ships the API contract, the mock store and the route
- * handlers. The Supabase-backed store is NOT implemented yet, so `liveBackendReady` is false
- * and the UI shows `LIVE_MODE_PENDING_BANNER` even when credentials are present. Flip
- * `LIVE_BACKEND_WIRED` only when the real store lands (and remove the banner with it).
+ * Honest-limits note: Phase 2 wires the Postgres-backed store (DATABASE_URL, `pg` Pool) and
+ * document storage resolution. `LIVE_BACKEND_WIRED` is true, so a fully configured live
+ * environment shows no mock banner. When DATABASE_URL is present but the database is
+ * unreachable the live store fails closed with 503 — it never falls back to the mock store.
+ * Session authentication is still a stub (live mode denies by default); see lib/auth.ts.
  *
  * Secret values are never returned by `getConfig()` — only `*Configured` booleans — so the
  * object can be passed to client components safely.
@@ -20,12 +21,13 @@ export const MOCK_MODE_BANNER = "MOCK MODE — no live backend configured";
 export const LIVE_MODE_PENDING_BANNER =
   "LIVE ENV DETECTED — Supabase-backed store not wired in this scaffold";
 
-/** Flip to true when the Supabase-backed store replaces lib/store/live-store.ts. */
-export const LIVE_BACKEND_WIRED = false;
+/** True: lib/store/live-store.ts is the real Postgres-backed implementation. */
+export const LIVE_BACKEND_WIRED = true;
 
 /**
  * Variables that must all be present before the app leaves mock mode.
- * Names match docs/implementation/01-technical-decisions.md §5 and 11-deployment §3; the QStash
+ * Names match docs/implementation/01-technical-decisions.md §5 and 11-deployment §3;
+ * DATABASE_URL is the direct Postgres connection used by the live store, and the QStash
  * token is optional until the queue is adopted (HANDOFF-ADDENDUM-v0.3 §2).
  */
 export const REQUIRED_FOR_LIVE = [
@@ -33,6 +35,7 @@ export const REQUIRED_FOR_LIVE = [
   "NEXT_PUBLIC_SUPABASE_ANON_KEY",
   "SUPABASE_SERVICE_ROLE_KEY",
   "FIREWORKS_API_KEY",
+  "DATABASE_URL",
 ] as const;
 
 export const DEFAULT_FIREWORKS_MODEL = "auto";
@@ -51,6 +54,14 @@ export interface AppConfig {
   supabaseUrl: string | null;
   supabaseAnonKeyConfigured: boolean;
   supabaseServiceRoleConfigured: boolean;
+  /** True when DATABASE_URL is set. The value itself is never exposed. */
+  databaseUrlConfigured: boolean;
+  /** Private Supabase Storage bucket name, or null when unset. */
+  supabaseStorageBucket: string | null;
+  /** Env-configured directory for the labelled local-disk demo fallback, or null. */
+  documentStorageDir: string | null;
+  /** True when Supabase Storage OR the labelled disk fallback is configured. */
+  storageConfigured: boolean;
   fireworksKeyConfigured: boolean;
   fireworksModel: string;
   fireworksBaseUrl: string;
@@ -78,12 +89,16 @@ export function getConfig(
   const serviceRole = read(env, "SUPABASE_SERVICE_ROLE_KEY");
   const fireworksKey = read(env, "FIREWORKS_API_KEY");
   const qstashToken = read(env, "QSTASH_TOKEN");
+  const databaseUrl = read(env, "DATABASE_URL");
+  const storageBucket = read(env, "SUPABASE_STORAGE_BUCKET");
+  const documentStorageDir = read(env, "SPACECOORD_DOCUMENT_DIR");
 
   const missingForLive: string[] = [];
   if (!supabaseUrl) missingForLive.push("NEXT_PUBLIC_SUPABASE_URL");
   if (!supabaseAnon) missingForLive.push("NEXT_PUBLIC_SUPABASE_ANON_KEY");
   if (!serviceRole) missingForLive.push("SUPABASE_SERVICE_ROLE_KEY");
   if (!fireworksKey) missingForLive.push("FIREWORKS_API_KEY");
+  if (!databaseUrl) missingForLive.push("DATABASE_URL");
 
   // An explicit SPACECOORD_MODE=mock forces mock mode even when every variable is present
   // (useful for a local demo without a backend). It can never force live mode.
@@ -91,6 +106,9 @@ export function getConfig(
   const isMock = forcedMock || missingForLive.length > 0;
   const mode: AppMode = isMock ? "mock" : "live";
   const liveBackendReady = !isMock && LIVE_BACKEND_WIRED;
+  const storageConfigured = Boolean(
+    (supabaseUrl && serviceRole && storageBucket) || documentStorageDir,
+  );
 
   return {
     mode,
@@ -101,6 +119,10 @@ export function getConfig(
     supabaseUrl: supabaseUrl ? trimTrailingSlash(supabaseUrl) : null,
     supabaseAnonKeyConfigured: supabaseAnon !== null,
     supabaseServiceRoleConfigured: serviceRole !== null,
+    databaseUrlConfigured: databaseUrl !== null,
+    supabaseStorageBucket: storageBucket,
+    documentStorageDir,
+    storageConfigured,
     fireworksKeyConfigured: fireworksKey !== null,
     fireworksModel: read(env, "FIREWORKS_MODEL") ?? DEFAULT_FIREWORKS_MODEL,
     fireworksBaseUrl: trimTrailingSlash(

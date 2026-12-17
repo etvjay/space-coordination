@@ -4,8 +4,8 @@
  * The route handlers in app/api/v1/** only talk to this interface. Two implementations exist:
  *   - lib/store/mock-store.ts: in-memory, clearly labelled (`simulated: true`), used whenever
  *     required live env vars are absent.
- *   - lib/store/live-store.ts: placeholder that answers 503 BACKEND_NOT_CONFIGURED until the
- *     Supabase-backed store is implemented by the vertical-slice work.
+ *   - lib/store/live-store.ts: Postgres-backed implementation (`pg` Pool over DATABASE_URL),
+ *     executing the same semantics inside transactions against supabase/migrations/001.
  *
  * Field names follow docs/implementation/02-domain-model-and-database.md and
  * supabase/migrations/001_initial_schema.sql so the live implementation is a drop-in.
@@ -173,6 +173,67 @@ export interface EventPage {
   next_cursor: number | null;
 }
 
+export type DocumentExtractionStatus =
+  | "pending"
+  | "processing"
+  | "completed"
+  | "failed"
+  | "unsupported";
+
+export type DocumentStorageBackend = "supabase" | "local_disk" | "mock_memory" | "unknown";
+
+export interface DocumentRecord {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  source_space_id: string | null;
+  original_filename: string;
+  content_type: string;
+  byte_size: number;
+  /** Prefixed object key: `supabase:<bucket>/<path>`, `local-disk:<path>` or `mock-memory:<path>`. */
+  storage_key: string;
+  /** Derived from the storage_key prefix so the active backend is always explicit. */
+  storage_backend: DocumentStorageBackend;
+  content_sha256: string;
+  extraction_status: DocumentExtractionStatus;
+  extraction_error: string | null;
+  uploaded_by_principal_id: string;
+  /** Number of document_pages rows currently stored for this document. */
+  page_count: number;
+  created_at: string;
+  simulated: boolean;
+}
+
+export interface DocumentPageRecord {
+  id: string;
+  document_id: string;
+  /** One-based physical page index (02 §3, 04 §5). */
+  page_number: number;
+  /** Matches the `document_pages.extracted_text` column in migration 001. */
+  extracted_text: string;
+  created_at: string;
+  simulated: boolean;
+}
+
+export interface DocumentCreateInput {
+  source_space_id?: string | null;
+  original_filename: string;
+  content_type: string;
+  byte_size: number;
+  storage_key: string;
+  content_sha256: string;
+}
+
+export interface DocumentPageInput {
+  page_number: number;
+  extracted_text: string;
+}
+
+export type DocumentExtractionUpdate =
+  | { status: "processing" }
+  | { status: "completed"; pages: DocumentPageInput[] }
+  | { status: "failed" | "unsupported"; error: string };
+
 export type StoreErrorCode =
   | "GOAL_NOT_FOUND"
   | "SOURCE_SPACE_NOT_FOUND"
@@ -180,7 +241,26 @@ export type StoreErrorCode =
   | "PARENT_SPACE_INVALID"
   | "PARENT_SPACE_DEPTH_EXCEEDED"
   | "SPACE_NOT_IN_GOAL"
-  | "BACKEND_NOT_CONFIGURED";
+  | "DOCUMENT_NOT_FOUND"
+  | "IDEMPOTENCY_KEY_REUSED"
+  | "DATABASE_CONSTRAINT_VIOLATION"
+  | "VALIDATION_FAILED"
+  | "BACKEND_NOT_CONFIGURED"
+  | "BACKEND_UNAVAILABLE"
+  // Phase 2 execution surface (PILOT seat, additive)
+  | "TASK_NOT_FOUND"
+  | "TASK_NOT_EXECUTABLE"
+  | "TASK_HAS_NO_MANDATE"
+  | "TASK_RUBRIC_EMPTY"
+  | "MANDATE_NOT_FOUND"
+  | "MANDATE_NOT_ACTIVE"
+  | "MANDATE_SCOPE_DENIED"
+  | "EXECUTION_NOT_FOUND"
+  | "EXECUTION_STATE_INVALID"
+  | "ARTIFACT_VERSION_NOT_FOUND"
+  | "ARTIFACT_VERSION_STATE_INVALID"
+  | "ACCEPTANCE_REVIEWER_NOT_HUMAN"
+  | "ACCEPTANCE_VERIFICATION_MISMATCH";
 
 export class StoreError extends Error {
   readonly code: StoreErrorCode;
@@ -216,4 +296,380 @@ export interface SpaceCoordStore {
   ): Promise<CommandResult<CoordinationRequestRecord>>;
   listEvents(goalId: string, after: number, limit: number): Promise<EventPage>;
   getSpaceView(goalId: string): Promise<SpaceViewProjection | null>;
+  /** Creates a document metadata row (idempotent per goal + content_sha256) and emits document.uploaded. */
+  createDocument(
+    goalId: string,
+    input: DocumentCreateInput,
+    ctx: CommandContext,
+  ): Promise<CommandResult<DocumentRecord>>;
+  getDocument(documentId: string): Promise<DocumentRecord | null>;
+  /** Lists documents for a Goal Space. Throws GOAL_NOT_FOUND (404) for an unknown goal. */
+  listDocuments(goalId: string): Promise<DocumentRecord[]>;
+  getDocumentPages(documentId: string): Promise<DocumentPageRecord[]>;
+  /** Atomically advances extraction_status and, for completed, upserts one-based page rows. */
+  updateDocumentExtraction(
+    documentId: string,
+    update: DocumentExtractionUpdate,
+  ): Promise<DocumentRecord | null>;
+}
+
+// ---------------------------------------------------------------------------
+// Phase 2 execution surface — ADDITIVE (PILOT seat, docs/implementation/04 §6,
+// 12 and 17). Existing SpaceCoordStore implementations are unaffected: routes
+// that need this surface narrow the store with `asExecutionStore`. Record
+// fields mirror supabase/migrations/001_initial_schema.sql (tasks, mandates,
+// executions, artifacts, artifact_versions, evidence, verification_runs,
+// acceptance_decisions) so the live implementation is a drop-in.
+// ---------------------------------------------------------------------------
+
+/** Rubric entry stored in tasks.acceptance_criteria (jsonb array in migration 001). */
+export interface TaskCriterion {
+  id: string;
+  title: string;
+  description?: string;
+  mandatory: boolean;
+}
+
+export type TaskStatus =
+  | "draft"
+  | "ready"
+  | "in_progress"
+  | "blocked"
+  | "submitted"
+  | "completed"
+  | "canceled";
+
+export interface TaskRecord {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  source_space_id: string;
+  title: string;
+  description: string;
+  assignee_principal_id: string | null;
+  mandate_id: string | null;
+  acceptance_criteria: TaskCriterion[];
+  priority: "low" | "normal" | "high" | "urgent";
+  status: TaskStatus;
+  created_by_principal_id: string;
+  created_at: string;
+  updated_at: string;
+  simulated: boolean;
+}
+
+export type MandateStatus = "active" | "revoked" | "expired";
+
+export interface MandateRecord {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  source_space_id: string;
+  subject_principal_id: string;
+  issued_by_principal_id: string;
+  /**
+   * Free-form mandate scope (migration 001 `mandates.scope_json`). The execution orchestrator
+   * honours two optional keys: `authorized_document_ids` (subset of the goal's documents the
+   * agent may receive) and `summary` (mandate summary line for the prompt). Anything else is
+   * ignored, never executed.
+   */
+  scope_json: Record<string, unknown>;
+  allowed_operations: string[];
+  denied_operations: string[];
+  allowed_models: string[];
+  allowed_tools: string[];
+  resource_limits: Record<string, unknown>;
+  approval_gates: unknown[];
+  status: MandateStatus;
+  issued_at: string;
+  expires_at: string | null;
+  simulated: boolean;
+}
+
+export type ExecutionStatus =
+  | "queued"
+  | "running"
+  | "completed"
+  | "failed"
+  | "canceled"
+  | "timed_out";
+
+export interface ExecutionRecord {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  source_space_id: string;
+  task_id: string;
+  /** Agent principal the execution runs under (mandates.subject_principal_id, doc 03 §2). */
+  principal_id: string;
+  mandate_id: string;
+  provider: string;
+  /** Model recorded for the execution: the requested model while running, the served model once completed. */
+  model: string;
+  status: ExecutionStatus;
+  /** "inline" for the demo path (no queue); QStash dispatch is the documented production path (doc 17 §6). */
+  execution_mode: "inline" | "queued";
+  trace_id: string;
+  provider_request_id: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  /**
+   * Provider-reported usage.cost only (never computed from tokens). Migration 001 has no
+   * executions cost column, so live implementations persist it inside the draft artifact
+   * version's stored content provenance; the record still exposes it for the API response.
+   */
+  cost_usd: number | null;
+  duration_ms: number | null;
+  error_code: string | null;
+  error_message_safe: string | null;
+  started_at: string | null;
+  finished_at: string | null;
+  created_at: string;
+  simulated: boolean;
+}
+
+export interface ArtifactRecord {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  source_space_id: string;
+  task_id: string | null;
+  name: string;
+  artifact_type: string;
+  current_version_number: number;
+  created_by_principal_id: string;
+  created_at: string;
+  updated_at: string;
+  simulated: boolean;
+}
+
+export type ArtifactVersionStatus =
+  | "draft"
+  | "submitted"
+  | "under_review"
+  | "revision_requested"
+  | "accepted"
+  | "rejected";
+
+export interface ArtifactVersionSourceRef {
+  document_id: string;
+  page_number: number;
+  locator?: string;
+}
+
+export interface ArtifactVersionRecord {
+  id: string;
+  artifact_id: string;
+  version_number: number;
+  content_type: string;
+  storage_key: string;
+  content_sha256: string;
+  created_by_principal_id: string;
+  execution_id: string | null;
+  status: ArtifactVersionStatus;
+  source_refs: ArtifactVersionSourceRef[];
+  created_at: string;
+  submitted_at: string | null;
+  simulated: boolean;
+}
+
+export interface EvidenceRecord {
+  id: string;
+  artifact_version_id: string;
+  criterion_id: string;
+  evidence_type: "document_quote" | "test_result" | "human_attestation" | "api_record" | "other";
+  document_id: string | null;
+  page_number: number | null;
+  quote_text: string | null;
+  locator: string | null;
+  check_reference: Record<string, unknown> | null;
+  created_by_principal_id: string;
+  created_at: string;
+  simulated: boolean;
+}
+
+export type VerificationRunResult = "passed" | "failed" | "inconclusive" | "error";
+
+export interface VerificationRunRecord {
+  id: string;
+  artifact_version_id: string;
+  check_set_id: string;
+  check_set_revision: string;
+  result: VerificationRunResult;
+  /** Structured findings: per-candidate check results (pass/fail codes) + evidence completeness. */
+  findings: unknown[];
+  started_at: string;
+  completed_at: string;
+  created_by_principal_id: string;
+  created_at: string;
+  simulated: boolean;
+}
+
+export type AcceptanceDecisionValue = "accepted" | "revision_requested" | "rejected";
+
+export interface AcceptanceDecisionRecord {
+  id: string;
+  artifact_version_id: string;
+  decision: AcceptanceDecisionValue;
+  reviewer_principal_id: string;
+  criteria_revision: string;
+  reason: string;
+  verification_run_id: string | null;
+  created_at: string;
+  simulated: boolean;
+}
+
+export interface CreateExecutionInput {
+  task_id: string;
+  mandate_id: string;
+  agent_principal_id: string;
+  provider: string;
+  model: string;
+  execution_mode: "inline" | "queued";
+}
+
+export interface EvidenceRowInput {
+  criterion_id: string;
+  evidence_type: "document_quote";
+  document_id: string;
+  page_number: number;
+  quote_text: string;
+  locator?: string;
+}
+
+export interface ExecutionCompletionInput {
+  provider_request_id: string | null;
+  served_model: string | null;
+  finish_reason: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  cost_usd: number | null;
+  duration_ms: number | null;
+  artifact: {
+    name: string;
+    artifact_type: string;
+    content_type: string;
+    /** sha256 of the canonical serialized content, computed by the orchestrator. */
+    content_sha256: string;
+    /** Full draft artifact payload (findings + provenance). The store decides where it is stored. */
+    content: Record<string, unknown>;
+    source_refs: ArtifactVersionSourceRef[];
+  };
+  evidence: EvidenceRowInput[];
+}
+
+export interface ExecutionFailureInput {
+  /** Stable error class, e.g. FIREWORKS_HTTP_RETRYABLE or DUE_DILIGENCE_SCHEMA_INVALID. */
+  error_code: string;
+  /** Safe message: no secrets, no provider body, no prompt content. */
+  error_message_safe: string;
+  duration_ms: number | null;
+}
+
+export interface ArtifactVersionContext {
+  version: ArtifactVersionRecord;
+  artifact: ArtifactRecord;
+  goal: GoalRecord;
+  evidence: EvidenceRecord[];
+  /** Documents in the same Goal Space — the authorized set for verification checks. */
+  goal_documents: DocumentRecord[];
+}
+
+export interface VerificationRunInput {
+  check_set_id: string;
+  check_set_revision: string;
+  result: VerificationRunResult;
+  findings: unknown[];
+  started_at: string;
+  completed_at: string;
+}
+
+export interface AcceptanceDecisionInput {
+  decision: AcceptanceDecisionValue;
+  reason: string;
+  verification_run_id?: string;
+}
+
+/** Command result for execution-surface mutations, which append more than one domain event. */
+export interface ExecutionCommandResult<T> {
+  data: T;
+  events: DomainEventRecord[];
+}
+
+/**
+ * Execution + verification + acceptance surface. `completeExecutionWithDraftVersion` is
+ * deliberately one call: the live implementation persists the completed execution, the draft
+ * artifact version and its evidence rows in ONE transaction (docs/implementation/03 §7).
+ */
+export interface ExecutionStore extends SpaceCoordStore {
+  /** Task scoped by (goal, source space, task) — the composite uniqueness of migration 001. Null when not found in that scope. */
+  getTask(goalId: string, sourceSpaceId: string, taskId: string): Promise<TaskRecord | null>;
+  getMandate(mandateId: string): Promise<MandateRecord | null>;
+  /** Creates the executions row (status running, started_at set) and emits execution.created + execution.started. */
+  createExecution(
+    input: CreateExecutionInput,
+    ctx: CommandContext,
+  ): Promise<ExecutionCommandResult<ExecutionRecord>>;
+  /**
+   * Marks the execution completed with provider usage metadata and atomically appends the
+   * DRAFT artifact version + candidate evidence rows. Emits execution.completed,
+   * artifact.created (first version only), artifact_version.created and evidence.recorded.
+   */
+  completeExecutionWithDraftVersion(
+    executionId: string,
+    input: ExecutionCompletionInput,
+    ctx: CommandContext,
+  ): Promise<
+    ExecutionCommandResult<{
+      execution: ExecutionRecord;
+      artifact_version: ArtifactVersionRecord;
+      evidence: EvidenceRecord[];
+    }>
+  >;
+  /** Marks the execution failed with the error class; never swallows the cause. Emits execution.failed. */
+  failExecution(
+    executionId: string,
+    input: ExecutionFailureInput,
+    ctx: CommandContext,
+  ): Promise<ExecutionCommandResult<ExecutionRecord>>;
+  /** Loads a version with its artifact, goal (rubric + criteria_revision), evidence rows and goal documents. */
+  getArtifactVersionContext(versionId: string): Promise<ArtifactVersionContext | null>;
+  /** Persists a verification run (findings + per-check results). NEVER sets acceptance. Emits verification_run.recorded. */
+  recordVerificationRun(
+    artifactVersionId: string,
+    input: VerificationRunInput,
+    ctx: CommandContext,
+  ): Promise<ExecutionCommandResult<VerificationRunRecord>>;
+  /**
+   * Records a human/policy acceptance decision on a submitted or under_review version and
+   * advances the version status to the decision outcome. Enforces the migration-001 trigger
+   * rules: version state, verification-run ownership, reviewer not an agent principal.
+   * Returns the decision and the resulting artifact version. Emits acceptance.decision.recorded.
+   */
+  recordAcceptance(
+    artifactVersionId: string,
+    input: AcceptanceDecisionInput,
+    ctx: CommandContext,
+  ): Promise<
+    ExecutionCommandResult<{
+      acceptance: AcceptanceDecisionRecord;
+      artifact_version: ArtifactVersionRecord;
+    }>
+  >;
+}
+
+/** Narrows a SpaceCoordStore to the execution surface, or null when the backend does not implement it. */
+export function asExecutionStore(store: SpaceCoordStore): ExecutionStore | null {
+  const candidate = store as Partial<ExecutionStore>;
+  if (
+    typeof candidate.getTask === "function" &&
+    typeof candidate.createExecution === "function" &&
+    typeof candidate.completeExecutionWithDraftVersion === "function" &&
+    typeof candidate.failExecution === "function" &&
+    typeof candidate.getArtifactVersionContext === "function" &&
+    typeof candidate.recordVerificationRun === "function" &&
+    typeof candidate.recordAcceptance === "function"
+  ) {
+    return store as ExecutionStore;
+  }
+  return null;
 }

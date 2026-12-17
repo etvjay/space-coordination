@@ -1,6 +1,5 @@
 import { describe, expect, it } from "vitest";
 import {
-  LIVE_MODE_PENDING_BANNER,
   MOCK_MODE_BANNER,
   getConfig,
   publicConfigSummary,
@@ -11,6 +10,7 @@ const FULL_ENV = {
   NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon-placeholder-not-a-secret",
   SUPABASE_SERVICE_ROLE_KEY: "service-role-placeholder-not-a-secret",
   FIREWORKS_API_KEY: "fireworks-placeholder-not-a-secret",
+  DATABASE_URL: "postgres://spacecoord:placeholder@db.example.supabase.co:5432/postgres",
 };
 
 describe("getConfig", () => {
@@ -25,6 +25,7 @@ describe("getConfig", () => {
       "NEXT_PUBLIC_SUPABASE_ANON_KEY",
       "SUPABASE_SERVICE_ROLE_KEY",
       "FIREWORKS_API_KEY",
+      "DATABASE_URL",
     ]);
     expect(config.liveBackendReady).toBe(false);
   });
@@ -43,9 +44,37 @@ describe("getConfig", () => {
     expect(config.mode).toBe("live");
     expect(config.isMock).toBe(false);
     expect(config.missingForLive).toEqual([]);
-    // The Supabase-backed store is not wired in this scaffold, so the honest banner stays.
-    expect(config.liveBackendReady).toBe(false);
-    expect(config.banner).toBe(LIVE_MODE_PENDING_BANNER);
+    // Phase 2: the Postgres-backed store is wired, so a fully configured live env has no banner.
+    expect(config.liveBackendReady).toBe(true);
+    expect(config.banner).toBeNull();
+    expect(config.databaseUrlConfigured).toBe(true);
+    expect(config.storageConfigured).toBe(false);
+  });
+
+  it("stays in mock mode when DATABASE_URL is missing", () => {
+    const { DATABASE_URL: _omit, ...withoutDb } = FULL_ENV;
+    const config = getConfig(withoutDb);
+    expect(config.mode).toBe("mock");
+    expect(config.missingForLive).toEqual(["DATABASE_URL"]);
+    expect(config.databaseUrlConfigured).toBe(false);
+  });
+
+  it("reports storage configuration without exposing values", () => {
+    const withBucket = getConfig({
+      ...FULL_ENV,
+      SUPABASE_STORAGE_BUCKET: "spacecoord-documents",
+    });
+    expect(withBucket.storageConfigured).toBe(true);
+    expect(withBucket.supabaseStorageBucket).toBe("spacecoord-documents");
+    expect(JSON.stringify(withBucket)).not.toContain(FULL_ENV.SUPABASE_SERVICE_ROLE_KEY);
+    expect(JSON.stringify(withBucket)).not.toContain(FULL_ENV.DATABASE_URL);
+
+    const withDisk = getConfig({
+      ...FULL_ENV,
+      SPACECOORD_DOCUMENT_DIR: "/tmp/spacecoord-documents",
+    });
+    expect(withDisk.storageConfigured).toBe(true);
+    expect(withDisk.documentStorageDir).toBe("/tmp/spacecoord-documents");
   });
 
   it("stays in mock mode when a single required variable is blank", () => {
