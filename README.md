@@ -16,6 +16,18 @@ it is answering: who owns each deliverable, whether a handoff was received and r
 result should be trusted. Task boards, agent traces and chat threads each hold fragments; the
 coordination chain between them is reconstructed by hand.
 
+## Definitions (single source of truth: `docs/product-definitions.md`)
+
+**Product:** SpaceCoord is a coordination and assurance system for collaborative human-agent work.
+Teams distribute complex objectives across independently governed Source Spaces, coordinate through
+explicit mandates, requests and dependencies, and assemble versioned, evidence-backed contributions
+into verifiable outcomes — with Space View giving live visibility into execution, coordination,
+dependencies and outcome health.
+
+**First use case (demoed, not the product's domain):** project owners coordinating parallel human
+and AI workstreams during complex vendor evaluations, with acceptance decisions traceable to exact
+artifact versions and source-anchored evidence.
+
 ## What this is
 
 - **Goal Space**: the shared objective boundary — statement, definition of done, acceptance criteria, accepted outcome.
