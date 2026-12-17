@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-17",
+  "product": "space-coordination",
+  "tier": "track",
+  "gate": "mid",
+  "hard_rules_clear": true,
+  "waivers": [],
+  "axes": {
+    "1_venue_fit": {
+      "score": 2,
+      "evidence": "Nexus Auto is the build-time and in-product model router (model:auto, FIREWORKS_MODEL=auto, providers pinned to open weights). Structured outputs verified through auto earlier: HTTP 200, x-firerouter-served-model header, usage.cost present. Fit sentence in docs/implementation/04-wedge-sheet.md.",
+      "gaps": "No venue-specific capability showcased on the public live surface yet (execution routes are auth-gated in live mode)."
+    },
+    "2_customer_wedge": {
+      "score": 2,
+      "evidence": "Wedge sheet names the first customer and the painful job with sourced workaround costs; frozen product definition committed before build.",
+      "gaps": "No signed design partner; no stranger-has-used-it evidence yet."
+    },
+    "3_founder_fit": {
+      "score": 1,
+      "evidence": "Solo builder with an AI crew; stated honestly in README.",
+      "gaps": "No bio links or public credibility artifacts."
+    },
+    "4_mechanism": {
+      "score": 2,
+      "evidence": "Immutable submitted versions, human-only acceptance and append-only events enforced by Postgres triggers (15/15 trigger tests against the real migration via PGlite); deterministic source-anchored evidence checks; measured ~$0.0004 per execution through Nexus Auto.",
+      "gaps": "Differentiating delta not yet demonstrated live end-to-end (auth stub gates the write path)."
+    },
+    "5_business_model": {
+      "score": 1,
+      "evidence": "No fees today; MIT intended.",
+      "gaps": "Licence file not yet added; no pricing line."
+    },
+    "6_narrative": {
+      "score": 2,
+      "evidence": "README and landing carry the frozen product definition and the spine; landing rewritten 2026-12-17 to pass the 5-second test (CTA, ICP line, proof counts).",
+      "gaps": "Demo video script not written; no recorded narrative."
+    },
+    "7_live_surface": {
+      "score": 2,
+      "evidence": "https://space-coordination-chi.vercel.app live mode (Supabase Postgres + Storage + Nexus Auto), no auth wall, 200s in 0.3-0.4s. Cold click-through recorded 2026-12-17 at 1600px and 390px: landing CTA opens the seeded guest Space View in one click; public reads anonymous (space-view and events 200); PROJECTION_UNAVAILABLE defect found and fixed the same day (commit f7bee93).",
+      "gaps": "5-second clarity not yet validated by a non-author; one page (member UI) is mock-only."
+    },
+    "8_onboarding": {
+      "score": 2,
+      "evidence": "Guest value before identity: /view/<goalId> public read-only, linked from the landing CTA and README; no account needed. Onboarding record: 1 click from landing to live data (2026-12-17).",
+      "gaps": "No member onboarding (session auth is a stub; documented)."
+    },
+    "9_engineering": {
+      "score": 2,
+      "evidence": "Public repo github.com/etvjay/space-coordination at f7bee93; 191 tests + 31 fixture checks + tsc + next build green locally on 2026-12-17; honest-limits sections; idempotent live seeder; PGlite integration tests run the real migration.",
+      "gaps": "CI workflow written but NOT pushed (gh token lacks workflow scope) and therefore not green; fresh-clone quickstart not yet verified by a non-author; LICENSE file missing."
+    },
+    "10_proof_trust": {
+      "score": 2,
+      "evidence": "Measured mechanism number with source (~$0.0004/execution, served-model header, request ids); metrics render no_data with definitions and n= rather than fabricating; all simulated data labelled.",
+      "gaps": "No second, traction-shaped number (no real users yet)."
+    },
+    "11_distribution": {
+      "score": 1,
+      "evidence": "Public repo + live URL; OpenAPI contract in-repo.",
+      "gaps": "No human-channel post yet; no machine channel (no public API docs site or MCP)."
+    },
+    "12_packaging": {
+      "score": 1,
+      "evidence": "Submission brief drafted; demo script outline exists in docs.",
+      "gaps": "Video not recorded; Nexus Analytics/Savings screenshots not captured; submission page not written; HackerSquad fields unfilled."
+    },
+    "13_momentum": {
+      "score": 1,
+      "evidence": "Commits and live changes every day since Dec 14.",
+      "gaps": "Post-deadline plan not written."
+    }
+  }
+}
