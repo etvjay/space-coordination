@@ -1,0 +1,63 @@
+{
+  "product": "SpaceCoord (Fireworks Ultra-fast Buildathon, Indie track)",
+  "tier": "track",
+  "gate": "start",
+  "date": "2026-12-17",
+  "hard_rules_clear": true,
+  "hard_rules_note": "No invented pricing/traction/users; no secrets in repo (leak scan clean 2026-12-17); repo not yet pushed (publishing is owner-gated, pending word); no app surface yet so login-wall rule not applicable.",
+  "axes": {
+    "1_venue_fit": {
+      "score": 2,
+      "evidence": "Primary sources read and cited: buildathon rules page, kickoff slides 12-14-26 with full Indie rubric, Nexus LLM-gateways docs; Nexus Auto integration is mandatory by rules and verified live (router pinned open-weight-only, x-firerouter-served-model headers). docs/implementation/16-wedge-sheet.md 'Venue' line."
+    },
+    "2_customer_wedge": {
+      "score": 2,
+      "evidence": "Named first customer (security/ops lead running vendor evaluation), sourced pain numbers (Whistic 2025 n=525: 37.4 h/wk, 12-day response, 84% follow-up; Vanta 2025: 9 weeks/yr; Ponemon 2026 n=1,465: 60% take 4-12+ months), complete wedge sheet: docs/implementation/16-wedge-sheet.md"
+    },
+    "3_founder_fit": {
+      "score": 1,
+      "evidence": "Indie operator building daily on Hermes+Fireworks Nexus (dogfooding disclosed); no external operator numbers claimed. True but claimed, not externally evidenced."
+    },
+    "4_mechanism": {
+      "score": 2,
+      "evidence": "Mechanism written (docs/product-definitions.md) and core primitive smoke-tested for real through Nexus auto: response_format json_schema run returned schema-valid page-anchored evidence at $0.0004/execution with served-model header (wire log 2026-12-17, internal addendum). Not yet in product."
+    },
+    "5_business_model": {
+      "score": 1,
+      "evidence": "'No fees today; MIT open source' with validation plan in wedge sheet. Stated honestly, not demonstrated."
+    },
+    "6_narrative": {
+      "score": 1,
+      "evidence": "Pain-number -> wedge -> mechanism -> proof -> expansion spine drafted in README + docs/product-definitions.md + 16-wedge-sheet.md; not yet packaged into video/submission copy."
+    },
+    "7_live_surface": {
+      "score": 0,
+      "evidence": "Nothing deployed yet; build phase starts after this gate. 5-second test impossible; score 0 by rule (unknown = 0)."
+    },
+    "8_onboarding": {
+      "score": 0,
+      "evidence": "Plan exists (guest read-only Space View, value before identity) in spec 03; nothing built. Unknown = 0."
+    },
+    "9_engineering": {
+      "score": 1,
+      "evidence": "Repo assembled: product spec, implementation handoff v0.3 (16 docs), OpenAPI contract, draft SQL migration with RLS, demo fixtures, frozen definitions; 3 local commits. Quickstart/tests/CI not yet written; repo not yet public (push owner-gated). Working-but-private = 1 per scoring clarification."
+    },
+    "10_proof_trust": {
+      "score": 1,
+      "evidence": "One real measured number exists (dev-time evidence extraction $0.0004/execution through Nexus auto, with served-model + request id) and honest-limits discipline throughout (fictional fixtures labelled, unimplemented anchor types labelled). Product-level proof pending demo run."
+    },
+    "11_distribution": {
+      "score": 0,
+      "evidence": "No public URL, no X post, no machine channel yet. Repo push pending owner word. Unknown = 0."
+    },
+    "12_packaging": {
+      "score": 1,
+      "evidence": "Submission brief drafted (docs/implementation/15-buildathon-submission-brief.md) incl. video outline and HackerSquad mechanics; video/screenshots not recorded."
+    },
+    "13_momentum": {
+      "score": 1,
+      "evidence": "Daily shipping since Dec 17 start (3 commits, definitions frozen, integration verified); not publicly visible until push."
+    }
+  },
+  "waivers": []
+}
