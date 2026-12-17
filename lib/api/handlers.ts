@@ -170,6 +170,11 @@ async function handleCommand<TInput>(
 
 interface QuerySpec<TInput> {
   capability: string;
+  /**
+   * Public read-only projection endpoints (Space View, events catch-up) are readable
+   * anonymously by design: value before identity (doc 18 §7). Writes stay session-gated.
+   */
+  publicRead?: boolean;
   notFoundCode: string;
   parse: (
     url: URL,
@@ -189,7 +194,7 @@ async function handleQuery<TInput>(request: Request, spec: QuerySpec<TInput>): P
   const requestId = getRequestId(request);
 
   const principal = await getSessionPrincipal(request);
-  if (!principal) {
+  if (!principal && !spec.publicRead) {
     return errorResponse(
       401,
       ERROR_CODES.UNAUTHENTICATED,
@@ -197,7 +202,7 @@ async function handleQuery<TInput>(request: Request, spec: QuerySpec<TInput>): P
       requestId,
     );
   }
-  if (!principalHasCapability(principal, spec.capability)) {
+  if (principal && !principalHasCapability(principal, spec.capability)) {
     return errorResponse(
       403,
       ERROR_CODES.FORBIDDEN,
@@ -304,6 +309,7 @@ export async function createCoordinationRequestHandler(request: Request): Promis
 export async function listEventsHandler(request: Request, goalId: string): Promise<Response> {
   return handleQuery(request, {
     capability: "event.read",
+    publicRead: true,
     notFoundCode: "GOAL_NOT_FOUND",
     parse: (url) => {
       const param = parseGoalIdParam(goalId);
@@ -339,6 +345,7 @@ export async function listEventsHandler(request: Request, goalId: string): Promi
 export async function getSpaceViewHandler(request: Request, goalId: string): Promise<Response> {
   return handleQuery(request, {
     capability: "space_view.read",
+    publicRead: true,
     notFoundCode: "GOAL_NOT_FOUND",
     parse: () => parseGoalIdParam(goalId),
     execute: async (id) => {
