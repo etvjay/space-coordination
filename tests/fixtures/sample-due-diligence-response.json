@@ -1,0 +1,75 @@
+{
+  "summary": "The initial packet supports subprocessor disclosure, primary processing region and incident notice. It does not establish retention/deletion or independent security assurance.",
+  "criteria_results": [
+    {
+      "criterion_id": "retention_deletion",
+      "status": "missing",
+      "finding": "The supplied packet does not state a retention period or post-termination deletion timeline.",
+      "evidence": [],
+      "limitations": [
+        "The retention addendum is not part of the supplied initial packet."
+      ]
+    },
+    {
+      "criterion_id": "subprocessors",
+      "status": "supported",
+      "finding": "The subprocessor register lists three fictional subprocessors and states change-notification terms.",
+      "evidence": [
+        {
+          "document_id": "11111111-1111-4111-8111-111111111102",
+          "page_number": 1,
+          "quote_text": "This fictional register lists subprocessors used by Northstar Records Cloud in the demonstration scenario.",
+          "locator": "Subprocessor Register, page 1"
+        }
+      ],
+      "limitations": [
+        "The register does not include signed contracts or independent audit evidence."
+      ]
+    },
+    {
+      "criterion_id": "data_residency",
+      "status": "supported",
+      "finding": "The service terms state US-East as the customer-selected primary processing region.",
+      "evidence": [
+        {
+          "document_id": "11111111-1111-4111-8111-111111111104",
+          "page_number": 1,
+          "quote_text": "For the fictional Northstar Records Cloud service, the customer-selected primary processing region is US-East.",
+          "locator": "Service terms, Service region"
+        }
+      ],
+      "limitations": [
+        "The terms do not restrict every support operation or backup copy to US-East."
+      ]
+    },
+    {
+      "criterion_id": "incident_notice",
+      "status": "supported",
+      "finding": "The service terms commit to notifying the customer within 72 hours after confirming a security incident.",
+      "evidence": [
+        {
+          "document_id": "11111111-1111-4111-8111-111111111104",
+          "page_number": 2,
+          "quote_text": "Northstar will notify the customer without undue delay and no later than seventy-two (72) hours after confirming a security incident affecting the customer's content.",
+          "locator": "Service terms, Security incident notice"
+        }
+      ],
+      "limitations": [
+        "This is a fictional contract extract, not legal advice."
+      ]
+    },
+    {
+      "criterion_id": "security_assurance",
+      "status": "missing",
+      "finding": "No independent SOC 2 report, ISO certificate, penetration-test report or external assurance letter is included in the supplied packet.",
+      "evidence": [],
+      "limitations": [
+        "Vendor-authored control statements are not independent assurance."
+      ]
+    }
+  ],
+  "overall_limitations": [
+    "This is a draft extraction from a fictional demonstration packet; it is not a verification or acceptance.",
+    "Evidence references have not yet passed deterministic quote/page checks."
+  ]
+}

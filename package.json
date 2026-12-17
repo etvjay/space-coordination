@@ -1,0 +1,34 @@
+{
+  "name": "spacecoord",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SpaceCoord — coordination and assurance system for collaborative human-agent work",
+  "engines": {
+    "node": ">=22"
+  },
+  "scripts": {
+    "dev": "next dev",
+    "build": "next build",
+    "start": "next start",
+    "test": "vitest run",
+    "typecheck": "tsc --noEmit",
+    "fixtures": "python3 scripts/build_fixtures.py",
+    "verify:fixtures": "node scripts/verify_fixtures.mjs",
+    "smoke:live": "node scripts/smoke-live.ts"
+  },
+  "dependencies": {
+    "next": "^15.5.31",
+    "react": "^19.3.1",
+    "react-dom": "^19.3.1",
+    "unpdf": "^3.1.0",
+    "zod": "^3.25.76"
+  },
+  "devDependencies": {
+    "@types/node": "^24.0.0",
+    "@types/react": "^19.3.4",
+    "@types/react-dom": "^19.3.0",
+    "typescript": "^5.9.0",
+    "vitest": "^3.2.4"
+  }
+}

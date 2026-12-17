@@ -1,0 +1,123 @@
+/* ============================================================================
+   SpaceCoord — design/tokens.css
+   Dark "inspectable ledger" theme. Single source of truth for visual tokens.
+   Adoption (Next.js): copy the :root block into app/globals.css (or
+   @import this file) — variable names are namespaced --sc-* and adopt 1:1.
+   design/prototype.html embeds a mirrored copy of this exact block; the two
+   are kept in sync (verified by design/tools check, see storyboard doc 18 §1).
+   Status semantics follow docs/implementation/10 §4:
+     neutral= draft/ready/idle · active= in progress · waiting= at risk/needs
+     input · failed= rejected/blocked-by-failure · ok= verified/accepted/
+     resolved. Lifecycle "active" is never treated as healthy.
+   ========================================================================== */
+
+:root {
+  /* -- surfaces ---------------------------------------------------------- */
+  --sc-bg-0: #0a0e14;            /* app background (deepest)               */
+  --sc-bg-1: #0f141d;            /* panel background                        */
+  --sc-bg-2: #141b26;            /* raised panel, inputs, table headers     */
+  --sc-bg-3: #1a2331;            /* hover, toolbar, code strip              */
+  --sc-bg-inset: #080b10;        /* wells: quotes, code, ledger rows        */
+
+  /* -- ink ---------------------------------------------------------------- */
+  --sc-ink-1: #e8eef6;           /* primary text                            */
+  --sc-ink-2: #9fadbd;           /* secondary text                          */
+  --sc-ink-3: #66758a;           /* labels, hints                           */
+  --sc-ink-4: #46536a;           /* faint meta, disabled                    */
+
+  /* -- lines --------------------------------------------------------------- */
+  --sc-line-1: #1d2635;          /* hairline borders                        */
+  --sc-line-2: #2a3648;          /* strong borders, focused panels          */
+  --sc-line-3: #3a4b63;          /* interactive borders                     */
+
+  /* -- status (fg / soft bg / border for each state) ---------------------- */
+  --sc-neutral-fg: #aeb9c9;  --sc-neutral-bg: rgba(174, 185, 201, 0.10);  --sc-neutral-line: rgba(174, 185, 201, 0.35);
+  --sc-active-fg:  #4da3ff;  --sc-active-bg:  rgba(77, 163, 255, 0.12);   --sc-active-line:  rgba(77, 163, 255, 0.45);
+  --sc-waiting-fg: #e0b34d;  --sc-waiting-bg: rgba(224, 179, 77, 0.12);   --sc-waiting-line: rgba(224, 179, 77, 0.45);
+  --sc-failed-fg:  #ef5f66;  --sc-failed-bg:  rgba(239, 95, 102, 0.12);   --sc-failed-line:  rgba(239, 95, 102, 0.45);
+  --sc-ok-fg:      #46c07d;  --sc-ok-bg:      rgba(70, 192, 125, 0.12);   --sc-ok-line:      rgba(70, 192, 125, 0.45);
+
+  /* -- ledger accents (ids, hashes, versions, event seqs) ------------------ */
+  --sc-id: #6fd8cf;              /* monospace id/hash/version accent        */
+  --sc-id-dim: #4d9a94;          /* truncated id suffixes                   */
+  --sc-cursor: #b09cf0;          /* event cursor / seq accent               */
+  --sc-quote: #d9e6b8;           /* evidence quote highlight                */
+
+  /* -- interactive ---------------------------------------------------------- */
+  --sc-focus: #58a6ff;           /* focus ring                              */
+  --sc-btn-primary-bg: #1d3a5f; --sc-btn-primary-fg: #d7e9ff; --sc-btn-primary-line: #2f5d96;
+  --sc-btn-quiet-bg: #141b26;  --sc-btn-quiet-fg: #c5d2e0;   --sc-btn-quiet-line: #2a3648;
+  --sc-btn-danger-bg: #341a1e; --sc-btn-danger-fg: #ffb9bd;  --sc-btn-danger-line: #6d2f36;
+  --sc-btn-warn-bg:  #2e2412; --sc-btn-warn-fg:  #ffd98a;    --sc-btn-warn-line:  #6d5624;
+
+  /* -- watermark (demo mock labelling) -------------------------------------- */
+  --sc-wm-color: #8fa3bb;
+  --sc-wm-opacity: 0.045;        /* fixed repeating overlay                 */
+  --sc-wm-size: 12px;
+  --sc-wm-gap: 260px;            /* vertical repeat distance                */
+  --sc-wm-rotate: -24deg;
+  --sc-mock-fg: #e0b34d;         /* "DEMO MOCK — FICTIONAL VENDOR" badges   */
+  --sc-mock-bg: rgba(224, 179, 77, 0.10);
+  --sc-mock-line: rgba(224, 179, 77, 0.45);
+
+  /* -- typography ------------------------------------------------------------ */
+  --sc-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto,
+                  "Helvetica Neue", Arial, sans-serif;
+  --sc-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono",
+                  Menlo, Consolas, "Liberation Mono", monospace;
+  --sc-text-2xs: 10.5px;   /* micro meta, watermark                        */
+  --sc-text-xs:  11.5px;   /* labels (uppercase, tracked), table meta       */
+  --sc-text-sm:  12.5px;   /* dense body, chips                             */
+  --sc-text-md:  14px;     /* body                                          */
+  --sc-text-lg:  16px;     /* emphasized body, buttons                      */
+  --sc-text-xl:  19px;     /* panel titles                                  */
+  --sc-text-2xl: 24px;     /* view titles                                   */
+  --sc-text-3xl: 30px;     /* metric numerators                            */
+  --sc-lh-tight: 1.25;
+  --sc-lh-body: 1.5;
+  --sc-track-label: 0.08em;  /* uppercase label tracking                    */
+  --sc-mono-id-size: 12px;  /* ids/hashes/versions/seqs                     */
+
+  /* -- spacing (4px base) ----------------------------------------------------- */
+  --sc-s1: 4px;  --sc-s2: 8px;  --sc-s3: 12px; --sc-s4: 16px;
+  --sc-s5: 24px; --sc-s6: 32px; --sc-s7: 48px; --sc-s8: 64px;
+
+  /* -- radii ---------------------------------------------------------------- */
+  --sc-r-sm: 4px;    /* chips, badges                                   */
+  --sc-r-md: 6px;    /* buttons, inputs                                 */
+  --sc-r-lg: 10px;   /* panels                                          */
+  --sc-r-pill: 999px;
+
+  /* -- elevation ---------------------------------------------------------------- */
+  --sc-shadow-1: 0 1px 2px rgba(0, 0, 0, 0.5);
+  --sc-shadow-2: 0 8px 28px rgba(0, 0, 0, 0.55);
+  --sc-shadow-node: 0 0 0 1px var(--sc-line-1), 0 6px 18px rgba(0, 0, 0, 0.45);
+
+  /* -- layout ---------------------------------------------------------------- */
+  --sc-header-h: 52px;     /* goal header                                  */
+  --sc-control-h: 58px;    /* demo replay control bar                     */
+  --sc-nav-w: 208px;       /* left navigation                             */
+  --sc-rail-w: 316px;      /* event ledger rail                           */
+  --sc-page-max: 1440px;
+
+  /* -- z-index ---------------------------------------------------------------- */
+  --sc-z-nav: 20; --sc-z-rail: 15; --sc-z-modal: 100;
+  --sc-z-toast: 300; --sc-z-watermark: 400; /* watermark sits above all, pointer-events:none */
+
+  /* -- motion ------------------------------------------------------------------ */
+  --sc-t-fast: 120ms; --sc-t-med: 200ms; --sc-t-slow: 360ms;
+  --sc-ease: cubic-bezier(0.2, 0.6, 0.25, 1);
+
+  /* -- graph / topology --------------------------------------------------------- */
+  --sc-edge-mandate: #2a3648;    /* goal → space containment edges          */
+  --sc-edge-request: #4da3ff;    /* active cross-space request edge         */
+  --sc-edge-request-waiting: #e0b34d;
+  --sc-edge-request-ok: #46c07d;
+  --sc-node-goal-line: #3a4b63;
+}
+
+/* Prefers-reduced-motion: motion tokens collapse to instant transitions.
+   (Prototype and app both respect this via transition usage.) */
+@media (prefers-reduced-motion: reduce) {
+  :root { --sc-t-fast: 0ms; --sc-t-med: 0ms; --sc-t-slow: 0ms; }
+}
