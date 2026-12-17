@@ -8,6 +8,12 @@ evidence and acceptance inspectable against a shared outcome.
 > Nothing on this repository is a finished capability until `docs/implementation/release-evidence.md`
 > says so. Capabilities not demonstrated by a working run are labelled planned, mocked or unavailable.
 
+> **Live: <https://space-coordination-jaydearcadians-projects.vercel.app>** — deployed from the
+> verified Phase-1 commit; currently in **MOCK MODE** (in-memory store, banner on every page,
+> `GET /api/health` reports `"mode":"mock"`). No live backend is wired yet; the Supabase + Fireworks
+> wiring lands with Phase 2 and will be disclosed here when it goes live.
+
+
 ## The problem
 
 When an outcome depends on several people and AI systems, the hard part is not generating the work,
