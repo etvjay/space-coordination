@@ -1,0 +1,1626 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpaceCoord — design prototype — DEMO MOCK — FICTIONAL VENDOR</title>
+<meta name="description" content="SpaceCoord static design prototype (inspectable-ledger theme). 100% offline: no network requests, no CDN, no live data. Every value is fictional demo-mock fixture data for a fictional vendor.">
+<style>
+/* ==========================================================================
+   SpaceCoord prototype — tokens block
+   MIRRORED 1:1 from design/tokens.css — keep both files in sync
+   (checked by the storyboard verification script; see doc 18 §1.3).
+   ========================================================================== */
+:root {
+  --sc-bg-0: #0a0e14; --sc-bg-1: #0f141d; --sc-bg-2: #141b26; --sc-bg-3: #1a2331;
+  --sc-bg-inset: #080b10;
+  --sc-ink-1: #e8eef6; --sc-ink-2: #9fadbd; --sc-ink-3: #66758a; --sc-ink-4: #46536a;
+  --sc-line-1: #1d2635; --sc-line-2: #2a3648; --sc-line-3: #3a4b63;
+  --sc-neutral-fg: #aeb9c9;  --sc-neutral-bg: rgba(174,185,201,0.10);  --sc-neutral-line: rgba(174,185,201,0.35);
+  --sc-active-fg:  #4da3ff;  --sc-active-bg:  rgba(77,163,255,0.12);   --sc-active-line:  rgba(77,163,255,0.45);
+  --sc-waiting-fg: #e0b34d;  --sc-waiting-bg: rgba(224,179,77,0.12);   --sc-waiting-line: rgba(224,179,77,0.45);
+  --sc-failed-fg:  #ef5f66;  --sc-failed-bg:  rgba(239,95,102,0.12);   --sc-failed-line:  rgba(239,95,102,0.45);
+  --sc-ok-fg:      #46c07d;  --sc-ok-bg:      rgba(70,192,125,0.12);   --sc-ok-line:      rgba(70,192,125,0.45);
+  --sc-id: #6fd8cf; --sc-id-dim: #4d9a94; --sc-cursor: #b09cf0; --sc-quote: #d9e6b8;
+  --sc-focus: #58a6ff;
+  --sc-btn-primary-bg: #1d3a5f; --sc-btn-primary-fg: #d7e9ff; --sc-btn-primary-line: #2f5d96;
+  --sc-btn-quiet-bg: #141b26;  --sc-btn-quiet-fg: #c5d2e0;   --sc-btn-quiet-line: #2a3648;
+  --sc-btn-danger-bg: #341a1e; --sc-btn-danger-fg: #ffb9bd;  --sc-btn-danger-line: #6d2f36;
+  --sc-btn-warn-bg:  #2e2412; --sc-btn-warn-fg:  #ffd98a;    --sc-btn-warn-line:  #6d5624;
+  --sc-wm-color: #8fa3bb; --sc-wm-opacity: 0.045; --sc-wm-size: 12px; --sc-wm-gap: 260px; --sc-wm-rotate: -24deg;
+  --sc-mock-fg: #e0b34d; --sc-mock-bg: rgba(224,179,77,0.10); --sc-mock-line: rgba(224,179,77,0.45);
+  --sc-font-sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Helvetica Neue", Arial, sans-serif;
+  --sc-font-mono: ui-monospace, "SF Mono", "Cascadia Mono", "JetBrains Mono", Menlo, Consolas, "Liberation Mono", monospace;
+  --sc-text-2xs: 10.5px; --sc-text-xs: 11.5px; --sc-text-sm: 12.5px; --sc-text-md: 14px;
+  --sc-text-lg: 16px; --sc-text-xl: 19px; --sc-text-2xl: 24px; --sc-text-3xl: 30px;
+  --sc-lh-tight: 1.25; --sc-lh-body: 1.5; --sc-track-label: 0.08em; --sc-mono-id-size: 12px;
+  --sc-s1: 4px; --sc-s2: 8px; --sc-s3: 12px; --sc-s4: 16px; --sc-s5: 24px; --sc-s6: 32px; --sc-s7: 48px; --sc-s8: 64px;
+  --sc-r-sm: 4px; --sc-r-md: 6px; --sc-r-lg: 10px; --sc-r-pill: 999px;
+  --sc-shadow-1: 0 1px 2px rgba(0,0,0,0.5); --sc-shadow-2: 0 8px 28px rgba(0,0,0,0.55);
+  --sc-shadow-node: 0 0 0 1px var(--sc-line-1), 0 6px 18px rgba(0,0,0,0.45);
+  --sc-header-h: 52px; --sc-control-h: 58px; --sc-nav-w: 208px; --sc-rail-w: 316px; --sc-page-max: 1440px;
+  --sc-z-nav: 20; --sc-z-rail: 15; --sc-z-modal: 100; --sc-z-toast: 300; --sc-z-watermark: 400;
+  --sc-t-fast: 120ms; --sc-t-med: 200ms; --sc-t-slow: 360ms; --sc-ease: cubic-bezier(0.2,0.6,0.25,1);
+  --sc-edge-mandate: #2a3648; --sc-edge-request: #4da3ff;
+  --sc-edge-request-waiting: #e0b34d; --sc-edge-request-ok: #46c07d; --sc-node-goal-line: #3a4b63;
+}
+@media (prefers-reduced-motion: reduce) {
+  :root { --sc-t-fast: 0ms; --sc-t-med: 0ms; --sc-t-slow: 0ms; }
+}
+
+/* ==========================================================================
+   Base + shell
+   ========================================================================== */
+* { box-sizing: border-box; }
+html, body { margin: 0; padding: 0; }
+body {
+  background: var(--sc-bg-0); color: var(--sc-ink-1);
+  font-family: var(--sc-font-sans); font-size: var(--sc-text-md); line-height: var(--sc-lh-body);
+  -webkit-font-smoothing: antialiased; min-height: 100vh;
+}
+a { color: var(--sc-active-fg); text-decoration: none; }
+a:hover { text-decoration: underline; }
+:focus-visible { outline: 2px solid var(--sc-focus); outline-offset: 2px; border-radius: var(--sc-r-sm); }
+.mono { font-family: var(--sc-font-mono); font-size: var(--sc-mono-id-size); color: var(--sc-id); }
+.mono-dim { font-family: var(--sc-font-mono); font-size: var(--sc-mono-id-size); color: var(--sc-ink-3); }
+.sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* Fixed watermark layer — sits above everything, never intercepts pointer. */
+.wm-layer {
+  position: fixed; inset: -60%; z-index: var(--sc-z-watermark); pointer-events: none;
+  transform: rotate(var(--sc-wm-rotate));
+  background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='560' height='260'><text x='10' y='130' font-family='monospace' font-size='13' fill='%238fa3bb'>DEMO%20MOCK%20%E2%80%94%20FICTIONAL%20VENDOR%20%C2%B7%20NOT%20LIVE%20DATA%20%C2%B7%20DEMO%20MOCK%20%E2%80%94%20FICTIONAL%20VENDOR</text></svg>");
+  background-repeat: repeat; opacity: var(--sc-wm-opacity);
+}
+
+/* Header */
+.app-header {
+  position: sticky; top: 0; z-index: var(--sc-z-nav);
+  height: var(--sc-header-h); display: flex; align-items: center; gap: var(--sc-s4);
+  padding: 0 var(--sc-s4); background: var(--sc-bg-1); border-bottom: 1px solid var(--sc-line-2);
+}
+.brand { display: flex; align-items: baseline; gap: var(--sc-s2); white-space: nowrap; }
+.brand .mark { font-weight: 700; font-size: var(--sc-text-lg); letter-spacing: 0.02em; }
+.brand .sub { color: var(--sc-ink-3); font-size: var(--sc-text-xs); text-transform: uppercase; letter-spacing: var(--sc-track-label); }
+.goal-strip { display: flex; align-items: center; gap: var(--sc-s3); min-width: 0; flex: 1; justify-content: center; }
+.goal-strip .gtitle { font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 42vw; }
+.header-tools { display: flex; align-items: center; gap: var(--sc-s2); white-space: nowrap; }
+.actor-select {
+  background: var(--sc-bg-2); color: var(--sc-ink-1); border: 1px solid var(--sc-line-2);
+  border-radius: var(--sc-r-md); font: inherit; font-size: var(--sc-text-sm); padding: 4px 8px; max-width: 250px;
+}
+
+/* Mock badge — persistent, cannot be dismissed */
+.mock-badge {
+  display: inline-flex; align-items: center; gap: 6px; white-space: nowrap;
+  font-family: var(--sc-font-mono); font-size: var(--sc-text-xs); font-weight: 700;
+  color: var(--sc-mock-fg); background: var(--sc-mock-bg);
+  border: 1px solid var(--sc-mock-line); border-radius: var(--sc-r-sm); padding: 3px 8px;
+}
+.mock-tag {
+  font-family: var(--sc-font-mono); font-size: var(--sc-text-2xs); color: var(--sc-mock-fg);
+  border: 1px dashed var(--sc-mock-line); border-radius: var(--sc-r-sm); padding: 1px 5px; white-space: nowrap;
+}
+
+/* Demo replay control bar */
+.control-bar {
+  position: sticky; top: var(--sc-header-h); z-index: var(--sc-z-nav);
+  background: var(--sc-bg-1); border-bottom: 1px solid var(--sc-line-2);
+  padding: var(--sc-s2) var(--sc-s4); display: flex; flex-wrap: wrap; align-items: center; gap: var(--sc-s2) var(--sc-s4);
+}
+.control-bar .cb-label { font-size: var(--sc-text-xs); text-transform: uppercase; letter-spacing: var(--sc-track-label); color: var(--sc-ink-3); }
+.stepper { display: flex; align-items: center; gap: 3px; flex-wrap: wrap; }
+.step-dot {
+  font-family: var(--sc-font-mono); font-size: var(--sc-text-xs); min-width: 26px; height: 22px;
+  display: inline-flex; align-items: center; justify-content: center; cursor: pointer;
+  background: var(--sc-bg-2); color: var(--sc-ink-3); border: 1px solid var(--sc-line-1); border-radius: var(--sc-r-sm);
+}
+.step-dot.done { color: var(--sc-ok-fg); border-color: var(--sc-ok-line); }
+.step-dot.current { color: var(--sc-bg-0); background: var(--sc-id); border-color: var(--sc-id); font-weight: 700; }
+.step-dot:not(.current):hover { border-color: var(--sc-line-3); color: var(--sc-ink-1); }
+.step-title { font-size: var(--sc-text-sm); color: var(--sc-ink-2); min-width: 0; }
+.step-title b { color: var(--sc-ink-1); font-weight: 600; }
+.cb-detail { width: 100%; font-size: var(--sc-text-xs); color: var(--sc-ink-3); display: flex; gap: var(--sc-s4); flex-wrap: wrap; }
+.cb-detail .k { color: var(--sc-ink-4); text-transform: uppercase; letter-spacing: var(--sc-track-label); margin-right: 4px; }
+
+/* Shell grid */
+.app-shell { display: grid; grid-template-columns: var(--sc-nav-w) minmax(0,1fr) var(--sc-rail-w); max-width: var(--sc-page-max); margin: 0 auto; }
+.app-nav { border-right: 1px solid var(--sc-line-1); padding: var(--sc-s3) var(--sc-s2); position: sticky; top: calc(var(--sc-header-h) + var(--sc-control-h)); align-self: start; max-height: calc(100vh - var(--sc-header-h) - var(--sc-control-h)); overflow-y: auto; }
+.app-nav a {
+  display: flex; align-items: center; gap: var(--sc-s2); padding: 7px 10px; margin: 1px 0;
+  color: var(--sc-ink-2); border-radius: var(--sc-r-md); font-size: var(--sc-text-sm);
+}
+.app-nav a:hover { background: var(--sc-bg-2); color: var(--sc-ink-1); text-decoration: none; }
+.app-nav a.on { background: var(--sc-active-bg); color: var(--sc-active-fg); border: 1px solid var(--sc-active-line); }
+.app-nav .nav-sec { font-size: var(--sc-text-2xs); text-transform: uppercase; letter-spacing: var(--sc-track-label); color: var(--sc-ink-4); margin: var(--sc-s3) var(--sc-s2) var(--sc-s1); }
+.app-nav .count { margin-left: auto; font-family: var(--sc-font-mono); font-size: var(--sc-text-xs); color: var(--sc-waiting-fg); border: 1px solid var(--sc-waiting-line); border-radius: var(--sc-r-pill); padding: 0 7px; }
+.app-main { padding: var(--sc-s4); min-width: 0; }
+.app-footer { border-top: 1px solid var(--sc-line-1); margin-top: var(--sc-s6); padding: var(--sc-s4); color: var(--sc-ink-4); font-size: var(--sc-text-xs); display: flex; gap: var(--sc-s4); flex-wrap: wrap; }
+
+/* ==========================================================================
+   Panels + generic atoms
+   ========================================================================== */
+.panel { background: var(--sc-bg-1); border: 1px solid var(--sc-line-1); border-radius: var(--sc-r-lg); margin-bottom: var(--sc-s4); overflow: hidden; }
+.panel > .panel-head { display: flex; align-items: center; gap: var(--sc-s2); flex-wrap: wrap; padding: var(--sc-s3) var(--sc-s4); border-bottom: 1px solid var(--sc-line-1); background: var(--sc-bg-2); }
+.panel-head h2, .panel-head h3 { margin: 0; font-size: var(--sc-text-md); font-weight: 600; }
+.panel-head .ph-sub { color: var(--sc-ink-3); font-size: var(--sc-text-xs); }
+.panel-head .ph-right { margin-left: auto; display: flex; gap: var(--sc-s2); align-items: center; }
+.panel-body { padding: var(--sc-s4); }
+.panel-note { padding: var(--sc-s2) var(--sc-s4); color: var(--sc-ink-4); font-size: var(--sc-text-2xs); border-top: 1px dashed var(--sc-line-1); font-family: var(--sc-font-mono); }
+.view-head { display: flex; align-items: baseline; gap: var(--sc-s3); flex-wrap: wrap; margin: var(--sc-s2) 0 var(--sc-s4); }
+.view-head h1 { font-size: var(--sc-text-2xl); margin: 0; font-weight: 700; letter-spacing: -0.01em; }
+.view-head .vh-sub { color: var(--sc-ink-3); font-size: var(--sc-text-sm); }
+
+/* chips + badges */
+.chip {
+  display: inline-flex; align-items: center; gap: 5px; font-size: var(--sc-text-xs);
+  border-radius: var(--sc-r-sm); padding: 2px 8px; border: 1px solid; white-space: nowrap; font-weight: 600;
+}
+.chip .glyph { font-size: 10px; }
+.chip.neutral { color: var(--sc-neutral-fg); background: var(--sc-neutral-bg); border-color: var(--sc-neutral-line); }
+.chip.active  { color: var(--sc-active-fg);  background: var(--sc-active-bg);  border-color: var(--sc-active-line); }
+.chip.waiting { color: var(--sc-waiting-fg); background: var(--sc-waiting-bg); border-color: var(--sc-waiting-line); }
+.chip.failed  { color: var(--sc-failed-fg);  background: var(--sc-failed-bg);  border-color: var(--sc-failed-line); }
+.chip.ok      { color: var(--sc-ok-fg);      background: var(--sc-ok-bg);      border-color: var(--sc-ok-line); }
+
+.badge-mono { /* immutable version / hash badges */
+  font-family: var(--sc-font-mono); font-size: var(--sc-text-xs); color: var(--sc-id);
+  background: var(--sc-bg-inset); border: 1px solid var(--sc-line-2); border-radius: var(--sc-r-sm); padding: 2px 7px; white-space: nowrap;
+}
+.badge-mono.supp { color: var(--sc-ink-3); border-style: dashed; }
+.badge-human { /* human-decision record */
+  font-family: var(--sc-font-mono); font-size: var(--sc-text-xs); font-weight: 700; color: var(--sc-quote);
+  background: rgba(217,230,184,0.10); border: 1px solid rgba(217,230,184,0.4); border-radius: var(--sc-r-sm); padding: 2px 7px; white-space: nowrap;
+}
+
+/* buttons */
+.btn {
+  font: inherit; font-size: var(--sc-text-sm); font-weight: 600; cursor: pointer;
+  border-radius: var(--sc-r-md); padding: 6px 12px; border: 1px solid; display: inline-flex; align-items: center; gap: 6px;
+  transition: background var(--sc-t-fast) var(--sc-ease), border-color var(--sc-t-fast) var(--sc-ease);
+}
+.btn.primary { background: var(--sc-btn-primary-bg); color: var(--sc-btn-primary-fg); border-color: var(--sc-btn-primary-line); }
+.btn.primary:hover { background: #24466f; }
+.btn.quiet { background: var(--sc-btn-quiet-bg); color: var(--sc-btn-quiet-fg); border-color: var(--sc-btn-quiet-line); }
+.btn.quiet:hover { background: var(--sc-bg-3); }
+.btn.danger { background: var(--sc-btn-danger-bg); color: var(--sc-btn-danger-fg); border-color: var(--sc-btn-danger-line); }
+.btn.warn { background: var(--sc-btn-warn-bg); color: var(--sc-btn-warn-fg); border-color: var(--sc-btn-warn-line); }
+.btn.small { padding: 3px 9px; font-size: var(--sc-text-xs); }
+.btn:disabled { opacity: 0.45; cursor: not-allowed; }
+.btn.denied { opacity: 0.55; cursor: not-allowed; border-style: dashed; }
+.btn-row { display: flex; gap: var(--sc-s2); flex-wrap: wrap; align-items: center; }
+
+/* key-value rows */
+.kv { display: grid; grid-template-columns: 150px 1fr; gap: 3px var(--sc-s3); font-size: var(--sc-text-sm); }
+.kv dt { color: var(--sc-ink-3); }
+.kv dd { margin: 0; color: var(--sc-ink-1); min-width: 0; overflow-wrap: anywhere; }
+
+/* tables */
+.tbl { width: 100%; border-collapse: collapse; font-size: var(--sc-text-sm); }
+.tbl th { text-align: left; font-size: var(--sc-text-xs); text-transform: uppercase; letter-spacing: var(--sc-track-label); color: var(--sc-ink-3); font-weight: 600; padding: 6px 10px; border-bottom: 1px solid var(--sc-line-2); background: var(--sc-bg-2); }
+.tbl td { padding: 7px 10px; border-bottom: 1px solid var(--sc-line-1); vertical-align: top; }
+.tbl tr:last-child td { border-bottom: 0; }
+.tbl td.mono, .tbl th.mono { font-family: var(--sc-font-mono); font-size: var(--sc-mono-id-size); color: var(--sc-id); }
+.tbl-wrap { overflow-x: auto; }
+
+/* metric cards — ALWAYS numerator/denominator + definition + freshness */
+.stats-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(280px, 1fr)); gap: var(--sc-s3); margin-bottom: var(--sc-s4); }
+.stat { background: var(--sc-bg-1); border: 1px solid var(--sc-line-2); border-radius: var(--sc-r-lg); padding: var(--sc-s3) var(--sc-s4); }
+.stat-top { display: flex; justify-content: space-between; gap: var(--sc-s2); align-items: baseline; }
+.stat-label { font-size: var(--sc-text-xs); text-transform: uppercase; letter-spacing: var(--sc-track-label); color: var(--sc-ink-2); font-weight: 700; }
+.stat-fresh { font-family: var(--sc-font-mono); font-size: var(--sc-text-2xs); color: var(--sc-ink-4); white-space: nowrap; }
+.stat-val { font-family: var(--sc-font-mono); font-size: var(--sc-text-3xl); color: var(--sc-ink-1); line-height: var(--sc-lh-tight); margin: var(--sc-s1) 0; }
+.stat-val .stat-den { font-size: var(--sc-text-md); color: var(--sc-ink-3); }
+.stat-def { font-size: var(--sc-text-xs); color: var(--sc-ink-3); border-top: 1px dashed var(--sc-line-1); padding-top: var(--sc-s2); margin-top: var(--sc-s2); }
+.stat-def b { color: var(--sc-ink-2); }
+.stat-samples { font-size: var(--sc-text-xs); color: var(--sc-ink-3); margin-top: 3px; }
+
+/* diagnosis banner */
+.diagnosis { border: 1px solid var(--sc-waiting-line); background: var(--sc-waiting-bg); border-radius: var(--sc-r-lg); padding: var(--sc-s3) var(--sc-s4); margin-bottom: var(--sc-s4); display: flex; gap: var(--sc-s3); align-items: flex-start; }
+.diagnosis .d-glyph { color: var(--sc-waiting-fg); font-size: var(--sc-text-xl); line-height: 1; margin-top: 2px; }
+.diagnosis b { color: var(--sc-waiting-fg); }
+.diagnosis .d-meta { font-size: var(--sc-text-xs); color: var(--sc-ink-2); margin-top: 4px; font-family: var(--sc-font-mono); }
+.diagnosis.resolved { border-color: var(--sc-ok-line); background: var(--sc-ok-bg); }
+.diagnosis.resolved b, .diagnosis.resolved .d-glyph { color: var(--sc-ok-fg); }
+
+/* request lifecycle track */
+.lifecycle { display: flex; align-items: center; gap: 0; flex-wrap: wrap; margin: var(--sc-s2) 0; }
+.lc-node { display: flex; flex-direction: column; align-items: center; min-width: 86px; text-align: center; }
+.lc-dot { width: 14px; height: 14px; border-radius: 50%; border: 2px solid var(--sc-line-3); background: var(--sc-bg-2); z-index: 1; }
+.lc-node.done .lc-dot { border-color: var(--sc-ok-fg); background: var(--sc-ok-fg); }
+.lc-node.current .lc-dot { border-color: var(--sc-waiting-fg); background: var(--sc-waiting-bg); box-shadow: 0 0 0 3px var(--sc-waiting-bg); }
+.lc-label { font-size: var(--sc-text-xs); text-transform: uppercase; letter-spacing: var(--sc-track-label); color: var(--sc-ink-3); margin-top: 5px; font-weight: 700; }
+.lc-node.done .lc-label, .lc-node.current .lc-label { color: var(--sc-ink-1); }
+.lc-time { font-family: var(--sc-font-mono); font-size: var(--sc-text-2xs); color: var(--sc-ink-4); margin-top: 2px; }
+.lc-link { flex: 1 1 40px; height: 2px; background: var(--sc-line-2); min-width: 18px; margin-top: -34px; }
+.lc-link.done { background: var(--sc-ok-fg); }
+.lifecycle-note { font-size: var(--sc-text-xs); color: var(--sc-ink-3); margin-top: var(--sc-s1); }
+
+/* evidence anchor card */
+.evidence-card { border: 1px solid var(--sc-line-2); border-radius: var(--sc-r-lg); background: var(--sc-bg-inset); padding: var(--sc-s3) var(--sc-s4); margin: var(--sc-s2) 0; }
+.evidence-head { display: flex; gap: var(--sc-s2); align-items: center; flex-wrap: wrap; margin-bottom: var(--sc-s2); }
+.evidence-quote {
+  font-family: var(--sc-font-mono); font-size: var(--sc-text-sm); color: var(--sc-quote);
+  background: rgba(217,230,184,0.06); border-left: 3px solid rgba(217,230,184,0.4);
+  padding: var(--sc-s2) var(--sc-s3); border-radius: 0 var(--sc-r-sm) var(--sc-r-sm) 0; margin: var(--sc-s2) 0;
+}
+.evidence-meta { display: flex; gap: var(--sc-s2); flex-wrap: wrap; font-size: var(--sc-text-xs); color: var(--sc-ink-3); }
+.evidence-meta .mono { font-size: var(--sc-text-xs); }
+.scope-note { font-size: var(--sc-text-xs); color: var(--sc-ink-3); border-top: 1px dashed var(--sc-line-1); padding-top: var(--sc-s2); margin-top: var(--sc-s2); }
+
+/* mandate panel */
+.mandate-grid { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sc-s3); }
+.mandate-col { border: 1px solid var(--sc-line-1); border-radius: var(--sc-r-md); padding: var(--sc-s3); }
+.mandate-col h4 { margin: 0 0 var(--sc-s2); font-size: var(--sc-text-xs); text-transform: uppercase; letter-spacing: var(--sc-track-label); }
+.mandate-col.allow h4 { color: var(--sc-ok-fg); }
+.mandate-col.deny h4 { color: var(--sc-failed-fg); }
+.op-chip { display: inline-flex; font-family: var(--sc-font-mono); font-size: var(--sc-text-xs); padding: 2px 7px; margin: 2px; border-radius: var(--sc-r-sm); border: 1px solid; }
+.op-chip.allow { color: var(--sc-ok-fg); border-color: var(--sc-ok-line); background: var(--sc-ok-bg); }
+.op-chip.deny { color: var(--sc-failed-fg); border-color: var(--sc-failed-line); background: var(--sc-failed-bg); text-decoration: line-through; }
+
+/* topology */
+.topo-wrap { position: relative; }
+.topo-svg { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
+.topo-row { display: grid; grid-template-columns: repeat(5, 1fr); gap: var(--sc-s3); position: relative; z-index: 1; }
+.topo-goal { text-align: center; margin-bottom: var(--sc-s5); position: relative; z-index: 1; }
+.tnode { background: var(--sc-bg-2); border: 1px solid var(--sc-line-2); border-radius: var(--sc-r-lg); padding: var(--sc-s2) var(--sc-s3); box-shadow: var(--sc-shadow-node); position: relative; }
+.tnode .tn-name { font-size: var(--sc-text-sm); font-weight: 700; line-height: var(--sc-lh-tight); }
+.tnode .tn-meta { font-size: var(--sc-text-2xs); color: var(--sc-ink-3); margin-top: 3px; }
+.tnode .tn-chips { margin-top: var(--sc-s2); display: flex; flex-wrap: wrap; gap: 4px; }
+.tnode.blocked { border-color: var(--sc-failed-line); }
+.tnode a.tn-link { position: absolute; inset: 0; border-radius: var(--sc-r-lg); }
+.tnode .tn-inner { position: relative; pointer-events: none; }
+.tnode .tn-chips, .tnode .tn-meta, .tnode .tn-name { pointer-events: none; }
+.crq-strip { display: flex; align-items: center; gap: var(--sc-s2); justify-content: center; margin: var(--sc-s3) 0; flex-wrap: wrap; position: relative; z-index: 1; }
+.topo-list { display: none; }
+.topo-list .tl-row { border: 1px solid var(--sc-line-1); border-radius: var(--sc-r-md); padding: var(--sc-s2) var(--sc-s3); margin-bottom: var(--sc-s2); }
+
+/* trace timeline */
+.trace { position: relative; padding-left: 26px; }
+.trace::before { content: ""; position: absolute; left: 8px; top: 6px; bottom: 6px; width: 2px; background: var(--sc-line-2); }
+.t-ev { position: relative; padding: var(--sc-s2) 0 var(--sc-s2) var(--sc-s3); border-bottom: 1px dashed var(--sc-line-1); }
+.t-ev:last-child { border-bottom: 0; }
+.t-ev::before { content: ""; position: absolute; left: -22px; top: 14px; width: 9px; height: 9px; border-radius: 50%; background: var(--sc-bg-2); border: 2px solid var(--sc-cursor); }
+.t-ev.cause::before { background: var(--sc-cursor); }
+.t-ev .t-head { display: flex; gap: var(--sc-s2); align-items: baseline; flex-wrap: wrap; }
+.t-ev .t-type { font-family: var(--sc-font-mono); font-size: var(--sc-text-sm); color: var(--sc-id); font-weight: 700; }
+.t-ev .t-time { font-family: var(--sc-font-mono); font-size: var(--sc-text-2xs); color: var(--sc-ink-4); }
+.t-ev .t-actor { font-size: var(--sc-text-xs); color: var(--sc-ink-3); }
+.t-ev .t-data { font-family: var(--sc-font-mono); font-size: var(--sc-text-xs); color: var(--sc-ink-3); background: var(--sc-bg-inset); border: 1px solid var(--sc-line-1); border-radius: var(--sc-r-sm); padding: 4px 8px; margin-top: 5px; overflow-wrap: anywhere; }
+.t-ev.human-decision { background: rgba(217,230,184,0.04); border-radius: var(--sc-r-md); border: 1px solid rgba(217,230,184,0.25); }
+
+/* ledger rail */
+.ledger-rail { border-left: 1px solid var(--sc-line-1); padding: var(--sc-s3); position: sticky; top: calc(var(--sc-header-h) + var(--sc-control-h)); align-self: start; max-height: calc(100vh - var(--sc-header-h) - var(--sc-control-h)); overflow-y: auto; }
+.ledger-rail h3 { margin: 0 0 var(--sc-s2); font-size: var(--sc-text-xs); text-transform: uppercase; letter-spacing: var(--sc-track-label); color: var(--sc-ink-2); }
+.ledger-row { display: flex; gap: 6px; align-items: baseline; padding: 4px 6px; border-radius: var(--sc-r-sm); font-family: var(--sc-font-mono); font-size: var(--sc-text-2xs); border-bottom: 1px dotted var(--sc-line-1); }
+.ledger-row:hover { background: var(--sc-bg-2); }
+.ledger-row .lr-seq { color: var(--sc-cursor); min-width: 22px; text-align: right; }
+.ledger-row .lr-type { color: var(--sc-id); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.ledger-row .lr-time { color: var(--sc-ink-4); margin-left: auto; white-space: nowrap; }
+.ledger-row.new { animation: lr-in var(--sc-t-slow) var(--sc-ease); }
+@keyframes lr-in { from { background: rgba(176,156,240,0.25); } to { background: transparent; } }
+.ledger-sync { position: sticky; bottom: 0; background: var(--sc-bg-1); padding: var(--sc-s2) 0 0; font-family: var(--sc-font-mono); font-size: var(--sc-text-2xs); color: var(--sc-ink-4); border-top: 1px solid var(--sc-line-1); display: flex; justify-content: space-between; gap: 6px; flex-wrap: wrap; }
+.ledger-sync.catching { color: var(--sc-waiting-fg); }
+
+/* forms */
+.field { margin-bottom: var(--sc-s3); }
+.field label { display: block; font-size: var(--sc-text-xs); text-transform: uppercase; letter-spacing: var(--sc-track-label); color: var(--sc-ink-2); margin-bottom: 4px; font-weight: 700; }
+.field input, .field textarea, .field select {
+  width: 100%; background: var(--sc-bg-2); color: var(--sc-ink-1); border: 1px solid var(--sc-line-2);
+  border-radius: var(--sc-r-md); padding: 7px 10px; font: inherit; font-size: var(--sc-text-sm);
+}
+.field .hint { font-size: var(--sc-text-xs); color: var(--sc-ink-4); margin-top: 3px; }
+
+/* loading / empty / error */
+.skeleton { border-radius: var(--sc-r-md); background: linear-gradient(100deg, var(--sc-bg-2) 30%, var(--sc-bg-3) 50%, var(--sc-bg-2) 70%); background-size: 220% 100%; animation: sk 1.1s linear infinite; }
+@keyframes sk { to { background-position: -120% 0; } }
+.sk-line { height: 12px; margin: 7px 0; }
+.sk-block { height: 84px; margin-bottom: var(--sc-s2); }
+.empty { text-align: center; padding: var(--sc-s7) var(--sc-s4); color: var(--sc-ink-3); }
+.empty .e-glyph { font-size: 26px; color: var(--sc-ink-4); }
+.empty h3 { color: var(--sc-ink-2); margin: var(--sc-s2) 0 var(--sc-s1); font-size: var(--sc-text-md); }
+.empty p { margin: 0 auto; max-width: 52ch; font-size: var(--sc-text-sm); }
+.empty .btn { margin-top: var(--sc-s3); }
+.error-box { border: 1px solid var(--sc-failed-line); background: var(--sc-failed-bg); border-radius: var(--sc-r-lg); padding: var(--sc-s3) var(--sc-s4); margin-bottom: var(--sc-s4); }
+.error-box .eb-code { font-family: var(--sc-font-mono); color: var(--sc-failed-fg); font-weight: 700; font-size: var(--sc-text-sm); }
+.error-box .eb-msg { color: var(--sc-ink-1); font-size: var(--sc-text-sm); margin: 3px 0 var(--sc-s2); }
+.error-box .eb-req { font-family: var(--sc-font-mono); font-size: var(--sc-text-2xs); color: var(--sc-ink-4); }
+
+/* modal + toast */
+.modal-back { position: fixed; inset: 0; background: rgba(4,7,12,0.72); z-index: var(--sc-z-modal); display: flex; align-items: center; justify-content: center; padding: var(--sc-s4); }
+.modal { background: var(--sc-bg-1); border: 1px solid var(--sc-line-2); border-radius: var(--sc-r-lg); box-shadow: var(--sc-shadow-2); max-width: 640px; width: 100%; max-height: 88vh; overflow-y: auto; }
+.modal .m-head { padding: var(--sc-s3) var(--sc-s4); border-bottom: 1px solid var(--sc-line-1); display: flex; gap: var(--sc-s2); align-items: center; background: var(--sc-bg-2); border-radius: var(--sc-r-lg) var(--sc-r-lg) 0 0; }
+.modal .m-body { padding: var(--sc-s4); }
+.modal .m-foot { padding: var(--sc-s3) var(--sc-s4); border-top: 1px solid var(--sc-line-1); display: flex; gap: var(--sc-s2); justify-content: flex-end; flex-wrap: wrap; }
+.toast-root { position: fixed; bottom: var(--sc-s4); right: var(--sc-s4); z-index: var(--sc-z-toast); display: flex; flex-direction: column; gap: var(--sc-s2); max-width: 380px; }
+.toast { background: var(--sc-bg-3); border: 1px solid var(--sc-line-2); border-left: 3px solid var(--sc-id); border-radius: var(--sc-r-md); padding: var(--sc-s2) var(--sc-s3); font-size: var(--sc-text-sm); box-shadow: var(--sc-shadow-2); }
+
+/* misc */
+.grid2 { display: grid; grid-template-columns: 1fr 1fr; gap: var(--sc-s3); }
+.grid3 { display: grid; grid-template-columns: repeat(3, 1fr); gap: var(--sc-s3); }
+.muted { color: var(--sc-ink-3); }
+.small { font-size: var(--sc-text-xs); }
+.doc-page { font-family: var(--sc-font-mono); font-size: var(--sc-text-sm); color: var(--sc-ink-2); white-space: pre-wrap; background: var(--sc-bg-inset); border: 1px solid var(--sc-line-1); border-radius: var(--sc-r-md); padding: var(--sc-s3); max-height: 46vh; overflow-y: auto; }
+.doc-page mark { background: rgba(217,230,184,0.22); color: var(--sc-quote); border-radius: 2px; padding: 0 2px; }
+.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(120px,1fr)); gap: var(--sc-s2); }
+.swatch { border: 1px solid var(--sc-line-1); border-radius: var(--sc-r-md); overflow: hidden; font-family: var(--sc-font-mono); font-size: var(--sc-text-2xs); }
+.swatch .sw-color { height: 44px; }
+.swatch .sw-name { padding: 5px 7px; color: var(--sc-ink-2); overflow-wrap: anywhere; }
+.notice { border: 1px dashed var(--sc-mock-line); background: var(--sc-mock-bg); color: var(--sc-mock-fg); border-radius: var(--sc-r-md); padding: var(--sc-s2) var(--sc-s3); font-size: var(--sc-text-xs); font-family: var(--sc-font-mono); margin-bottom: var(--sc-s4); }
+.tabs { display: flex; gap: var(--sc-s1); border-bottom: 1px solid var(--sc-line-2); margin-bottom: var(--sc-s3); flex-wrap: wrap; }
+.tab { font: inherit; font-size: var(--sc-text-sm); color: var(--sc-ink-3); background: none; border: 1px solid transparent; border-bottom: 0; padding: 7px 13px; cursor: pointer; border-radius: var(--sc-r-md) var(--sc-r-md) 0 0; }
+.tab:hover { color: var(--sc-ink-1); background: var(--sc-bg-2); }
+.tab.on { color: var(--sc-active-fg); background: var(--sc-bg-2); border-color: var(--sc-line-2); border-bottom: 2px solid var(--sc-active-fg); font-weight: 700; }
+.split { display: grid; grid-template-columns: minmax(0,1.6fr) minmax(0,1fr); gap: var(--sc-s4); align-items: start; }
+.flagged { color: var(--sc-waiting-fg); }
+
+/* ==========================================================================
+   Responsive
+   ========================================================================== */
+@media (max-width: 1240px) {
+  .app-shell { grid-template-columns: var(--sc-nav-w) minmax(0,1fr); }
+  .ledger-rail { grid-column: 1 / -1; position: static; max-height: none; border-left: 0; border-top: 1px solid var(--sc-line-1); }
+}
+@media (max-width: 980px) {
+  .app-shell { grid-template-columns: minmax(0,1fr); }
+  .app-nav { position: static; max-height: none; border-right: 0; border-bottom: 1px solid var(--sc-line-1); display: flex; flex-wrap: wrap; gap: 4px; padding: var(--sc-s2); }
+  .app-nav .nav-sec { width: 100%; margin: var(--sc-s1) 0 0; }
+  .app-nav a { border: 1px solid var(--sc-line-1); }
+  .split, .grid2, .grid3, .mandate-grid { grid-template-columns: 1fr; }
+}
+@media (max-width: 860px) {
+  .topo-row, .topo-goal, .crq-strip { display: none; }
+  .topo-list { display: block; }
+}
+@media (max-width: 620px) {
+  .app-header { flex-wrap: wrap; height: auto; padding: var(--sc-s2) var(--sc-s3); }
+  .goal-strip { order: 3; width: 100%; justify-content: flex-start; }
+  .goal-strip .gtitle { max-width: 100%; }
+  .app-main { padding: var(--sc-s3); }
+  .kv { grid-template-columns: 1fr; }
+  .kv dt { margin-top: var(--sc-s1); }
+  .view-head h1 { font-size: var(--sc-text-xl); }
+  .stat-val { font-size: var(--sc-text-2xl); }
+  .lc-node { min-width: 72px; }
+}
+</style>
+</head>
+<body>
+<div class="wm-layer" aria-hidden="true"></div>
+<noscript><div style="padding:24px;font-family:monospace;color:#e0b34d">This static prototype needs JavaScript for its fixture replay. All content is DEMO MOCK (fictional vendor) either way.</div></noscript>
+
+<header class="app-header">
+  <div class="brand"><span class="mark">SpaceCoord</span><span class="sub">Space View · design prototype</span></div>
+  <div class="goal-strip" id="goalStrip"></div>
+  <div class="header-tools">
+    <span class="mock-badge" title="All data in this prototype is fictional demonstration mock data. There is no live backend.">DEMO MOCK — FICTIONAL VENDOR</span>
+    <label class="sr-only" for="actorSelect">View as actor</label>
+    <select class="actor-select" id="actorSelect"></select>
+    <span id="authSlot"></span>
+  </div>
+</header>
+
+<div class="control-bar" id="controlBar"></div>
+
+<div class="app-shell">
+  <nav class="app-nav" id="nav" aria-label="Primary"></nav>
+  <main class="app-main"><div id="viewHost"></div></main>
+  <aside class="ledger-rail" id="ledgerRail" aria-label="Event ledger (mock)"></aside>
+</div>
+
+<footer class="app-footer">
+  <span>SpaceCoord static design prototype · <span class="mono" style="color:var(--sc-mock-fg)">DEMO MOCK — FICTIONAL VENDOR — NOT LIVE DATA</span></span>
+  <span>0 network requests — file opens offline (no CDN, no fonts, no fetch)</span>
+  <span>Tokens mirrored from design/tokens.css · storyboard: docs/implementation/18-space-view-storyboard.md</span>
+</footer>
+
+<div id="modalRoot"></div>
+<div class="toast-root" id="toastRoot" aria-live="polite"></div>
+
+<script>
+"use strict";
+/* ============================================================================
+   SPACECOORD STATIC DESIGN PROTOTYPE — LOOM seat deliverable
+   ----------------------------------------------------------------------------
+   EVERYTHING BELOW IS FICTIONAL DEMO-MOCK FIXTURE DATA for a FICTIONAL vendor
+   ("Northstar Data Systems"). No live backend, no network calls, no persisted
+   state. The "replay" control re-projects the frozen fixture timeline of the
+   12-step demo run defined in docs/implementation/06-demo-workflow-and-fixtures.md.
+   Metric values are fixture replays, never presented as live measurements.
+   ========================================================================== */
+
+/* ---------- principals (fictional demo accounts) -------------------------- */
+const HUMANS = {
+  okafor:  { id: "prin-7c11-okafor",  name: "R. Okafor",  role: "Goal owner · human" },
+  osei:    { id: "prin-8d22-osei",    name: "M. Osei",    role: "Due Diligence lead · human" },
+  reyes:   { id: "prin-9e33-reyes",   name: "S. Reyes",   role: "Security & Privacy lead · human" },
+  whitfield:{ id: "prin-af44-whitfield", name: "J. Whitfield", role: "Commercial reviewer · human" }
+};
+const AGENTS = {
+  dd:  { id: "prin-b1aa-agent-dd",  name: "agent-dd",  role: "Due Diligence agent · Fireworks principal", model: "configured-fireworks-model" },
+  sec: { id: "prin-c2bb-agent-sec", name: "agent-sec", role: "Security Review agent · Fireworks principal", model: "configured-fireworks-model" }
+};
+
+/* ---------- goal (mock) ---------------------------------------------------- */
+const GOAL = {
+  id: "goal-7f3a91c2", display: "G-2026-114",
+  title: "Evaluate Northstar Data Systems",
+  objective: "Prepare an evidence-backed assessment of the fictional vendor Northstar Data Systems as a data-processing vendor for the stated business use, and assemble a decision dossier that records explicit human acceptance.",
+  constraints: [
+    "Use only the supplied fictional vendor packet.",
+    "Every supported finding must cite document, page and quoted passage.",
+    "Record missing and conflicting evidence explicitly — never imply certification."
+  ],
+  rubric: "v1",
+  criteria: [
+    { id: "retention_deletion", title: "Retention period and post-termination deletion", mandatory: true, required: "Exact contractual or vendor document section" },
+    { id: "subprocessors", title: "Subprocessor disclosure and change notification", mandatory: true, required: "List plus relevant notice terms" },
+    { id: "data_residency", title: "Documented storage/processing region", mandatory: true, required: "Explicit statement in supplied packet" },
+    { id: "incident_notice", title: "Incident notification commitment", mandatory: true, required: "Exact notice period or contract clause" },
+    { id: "security_assurance", title: "Available independent security assurance", mandatory: true, required: "Actual report/attestation scope and date" }
+  ]
+};
+
+/* ---------- source spaces (mock) ------------------------------------------- */
+const SPACES = [
+  { id: "space-01-req", key: "REQ", name: "Requirements", step: 2,
+    lead: HUMANS.okafor, contributors: [HUMANS.okafor], agentless: true,
+    purpose: "Define the evaluation criteria and the evidence each criterion requires.",
+    responsibility: "Own the versioned criterion rubric and its mandatory flags.",
+    mandate: { allowed: ["goal.read", "task.create", "task.read", "document.read"], denied: ["task.execute", "artifact.submit", "acceptance.decide", "mandate.issue", "goal.close"], limits: { max_executions: 0, max_output_tokens: 0 } },
+    context: { read_goal_context: true, read_published_artifacts: true, read_other_private_drafts: false } },
+  { id: "space-02-dd", key: "DD", name: "Due Diligence", step: 2,
+    lead: HUMANS.osei, contributors: [HUMANS.osei, AGENTS.dd],
+    purpose: "Extract vendor facts and source-anchored evidence from the supplied packet.",
+    responsibility: "Identify supported, missing and conflicting evidence for each criterion, with page anchors.",
+    mandate: { allowed: ["task.read", "task.execute", "document.read", "artifact.create", "artifact.submit", "coordination.respond"], denied: ["acceptance.decide", "mandate.issue", "goal.close", "coordination.create"], limits: { max_executions: 3, max_output_tokens: 4000 } },
+    context: { read_goal_context: true, read_published_artifacts: true, read_other_private_drafts: false } },
+  { id: "space-03-sec", key: "SEC", name: "Security & Privacy Review", step: 2,
+    lead: HUMANS.reyes, contributors: [HUMANS.reyes, AGENTS.sec],
+    purpose: "Assess assigned security and privacy criteria and request missing evidence.",
+    responsibility: "Identify supported, missing and conflicting evidence for the assigned criteria; open cross-space requests for gaps.",
+    mandate: { allowed: ["task.read", "task.execute", "document.read", "artifact.create", "coordination.create", "coordination.resolve", "verification.run", "acceptance.decide"], denied: ["mandate.issue", "goal.close", "document.upload"], limits: { max_executions: 2, max_output_tokens: 4000 } },
+    context: { read_goal_context: true, read_published_artifacts: true, read_other_private_drafts: false } },
+  { id: "space-04-com", key: "COM", name: "Commercial Review", step: 2,
+    lead: HUMANS.whitfield, contributors: [HUMANS.whitfield],
+    purpose: "Assess commercial and service terms.",
+    responsibility: "Record availability and commercial terms findings with page anchors.",
+    mandate: { allowed: ["task.read", "document.read", "artifact.create"], denied: ["acceptance.decide", "mandate.issue", "goal.close"], limits: { max_executions: 1, max_output_tokens: 2000 } },
+    context: { read_goal_context: true, read_published_artifacts: true, read_other_private_drafts: false } },
+  { id: "space-05-dos", key: "DOS", name: "Decision Dossier", step: 2,
+    lead: HUMANS.okafor, contributors: [HUMANS.okafor],
+    purpose: "Assemble accepted work and record unresolved items for the owner.",
+    responsibility: "Compose the dossier only from accepted artifact versions and explicit unresolved items.",
+    mandate: { allowed: ["goal.read", "task.read", "document.read", "artifact.create", "artifact.submit", "acceptance.decide", "goal.close"], denied: ["mandate.issue", "task.execute"], limits: { max_executions: 0, max_output_tokens: 0 } },
+    context: { read_goal_context: true, read_published_artifacts: true, read_other_private_drafts: false } }
+];
+
+/* ---------- fixture documents (all fictional) ------------------------------- */
+const DOCS = [
+  { id: "doc-01", step: 3, file: "northstar-company-overview.pdf", date: "2 Dec 2026", version: "1.0", pages: 2, sha: "a1f0…9c02", note: "Company and service description." },
+  { id: "doc-02", step: 3, file: "northstar-subprocessor-register.pdf", date: "4 Dec 2026", version: "1.2", pages: 2, sha: "b2e1…7d13", note: "Subprocessor list and change-notice terms." },
+  { id: "doc-03", step: 3, file: "northstar-security-summary.pdf", date: "5 Dec 2026", version: "1.0", pages: 2, sha: "c3d2…8e24", note: "Vendor-authored controls summary — no independent assurance included." },
+  { id: "doc-04", step: 3, file: "northstar-service-terms.pdf", date: "6 Dec 2026", version: "2.0", pages: 2, sha: "d4c3…9f35", note: "Availability, incident notice and commercial terms." },
+  { id: "doc-05", step: 8, withheld: true, file: "northstar-data-retention-addendum.pdf", date: "9 Dec 2026", version: "1.0", pages: 2, sha: "e5d4…0a46", note: "Withheld from the initial packet; uploaded by a human only after the cross-space request." }
+];
+
+/* page extracts for the mock document viewer (from demo-fixtures/*.md) */
+const DOC_PAGES = {
+  "doc-02-1": "Subprocessor Register — PAGE 1 (FICTIONAL)\n\n| Subprocessor | Purpose | Declared region |\n| Aster Compute | Primary hosting | US-East |\n| Birch Object Store | Object storage | US-East |\n| Cedar Metrics | Service telemetry | US-East |\n\nThis register does not establish the full location of all support access or all backup copies.",
+  "doc-03-2": "Security Information Summary — PAGE 2 (FICTIONAL)\n\nNo independent SOC 2 report, ISO certificate, penetration-test report or external assurance letter is included in the supplied demonstration packet.\n\nThe reviewer must record independent assurance as NOT EVIDENCED in the supplied packet.",
+  "doc-04-1": "Service Terms — PAGE 1 (FICTIONAL)\n\nThe customer-selected primary processing region is US-East. The supplied terms do not state that every support operation or every backup copy is restricted to the primary processing region.",
+  "doc-04-2": "Service Terms — PAGE 2 (FICTIONAL)\n\n\"Northstar will notify the customer without undue delay and no later than seventy-two (72) hours after confirming a security incident affecting the customer's content.\"",
+  "doc-05-1": "Data Retention and Deletion Addendum — PAGE 1 (FICTIONAL)\n\n§ Termination and deletion\n\n\"Within thirty (30) calendar days after termination of the service, Northstar will delete customer content from its active production systems, except for information that it is legally required to retain.\"",
+  "doc-05-2": "Data Retention and Deletion Addendum — PAGE 2 (FICTIONAL)\n\n§ Backup copies\n\n\"Backup copies containing customer content will expire through the backup rotation process within sixty (60) calendar days after termination. Backup copies are not made available for ordinary customer access during that period.\""
+};
+
+/* ---------- tasks (mock) ----------------------------------------------------- */
+const TASKS = [
+  { id: "task-101", key: "T-101", space: "space-02-dd", title: "Extract vendor facts and page-anchored evidence", created: 2, started: 4, completed: 5,
+    deps: [] },
+  { id: "task-201", key: "T-201", space: "space-03-sec", title: "Assess security & privacy criteria; request missing evidence", created: 2, started: 5, completed: 11,
+    deps: [{ id: "dep-201", kind: "required", on: "CRQ-0042 response", created: 6, satisfied: 10 }] },
+  { id: "task-301", key: "T-301", space: "space-04-com", title: "Assess commercial and service terms", created: 2, started: 4, completed: 5,
+    deps: [], note: "Findings recorded with anchors to service-terms p.1–2 (availability target 99.5% monthly; incident notice ≤72h). Treated as a review note, not an artifact version, in this fixture run." },
+  { id: "task-401", key: "T-401", space: "space-05-dos", title: "Assemble decision dossier from accepted versions", created: 2, started: 12, completed: 12,
+    deps: [{ id: "dep-401", kind: "required", on: "T-201 completion", created: 2, satisfied: 11 }] }
+];
+
+/* ---------- coordination request (the demo's causal spine) ------------------- */
+const CRQ = {
+  id: "crq-0042", key: "CRQ-0042", trace: "TR-0042",
+  type: "input_required",
+  title: "Provide the vendor's retention and deletion terms",
+  description: "The current packet does not identify a retention period or a post-termination deletion process for criterion retention_deletion.",
+  requester: "space-03-sec", target: "space-02-dd",
+  requiredOutput: { kind: "source_document_or_explicit_gap", criterion_ids: ["retention_deletion"] },
+  linked: { task: "task-201", version: "ver-01" },
+  created: { step: 6, time: "13:31:07Z", actor: AGENTS.sec },
+  acknowledged: { step: 7, time: "13:37:14Z", actor: HUMANS.osei },
+  inProgress: { step: 8, time: "13:44:41Z", actor: HUMANS.osei },
+  responded: { step: 8, time: "13:44:52Z", actor: HUMANS.osei, ref: "doc-05 (northstar-data-retention-addendum.pdf · uploaded by human)" },
+  resolved: { step: 10, time: "13:55:20Z", actor: HUMANS.reyes }
+};
+
+/* ---------- artifact + versions (mock) ---------------------------------------- */
+const ARTIFACT = {
+  id: "art-01", name: "Vendor evidence register",
+  space: "space-02-dd", task: "task-101",
+  versions: [
+    { id: "ver-01", v: "v1", stepCreated: 4, stepSubmitted: 5, stepSuperseded: 9,
+      sha: "9f31…c8a5", created: "13:23:55Z", submitted: "13:26:18Z", submittedBy: HUMANS.osei,
+      state: "in-review-then-superseded",
+      summary: "Draft analysis from initial packet (docs 01–04). retention_deletion not evidenced; security_assurance not evidenced.",
+      findings: [
+        { criterion: "subprocessors", state: "supported", doc: "doc-02", page: 1, locator: "Subprocessor table", quote: "Aster Compute — primary hosting — US-East; Birch Object Store — object storage — US-East; Cedar Metrics — service telemetry — US-East.", check: null },
+        { criterion: "data_residency", state: "supported-with-caveat", doc: "doc-04", page: 1, locator: "§ Service region", quote: "The customer-selected primary processing region is US-East. The supplied terms do not state that every support operation or every backup copy is restricted to the primary processing region.", check: null },
+        { criterion: "incident_notice", state: "supported", doc: "doc-04", page: 2, locator: "§ Security incident notice", quote: "Northstar will notify the customer without undue delay and no later than seventy-two (72) hours after confirming a security incident affecting the customer's content.", check: null },
+        { criterion: "retention_deletion", state: "missing", note: "No retention period or post-termination deletion process identified anywhere in docs 01–04.", check: null },
+        { criterion: "security_assurance", state: "not-evidenced", doc: "doc-03", page: 2, locator: "§ Assurance limitations", quote: "No independent SOC 2 report, ISO certificate, penetration-test report or external assurance letter is included in the supplied demonstration packet.", check: null }
+      ] },
+    { id: "ver-02", v: "v2", stepCreated: 9, stepSubmitted: 9,
+      sha: "7b52…d9b6", created: "13:47:10Z", submitted: "13:47:25Z", submittedBy: AGENTS.dd,
+      fromExecution: "exec-03",
+      state: "in-review",
+      summary: "Revised evidence register: adds retention_deletion finding anchored to the human-supplied addendum (doc-05). All other findings carried forward unchanged.",
+      findings: [
+        { criterion: "subprocessors", state: "supported", doc: "doc-02", page: 1, locator: "Subprocessor table", quote: "Aster Compute — primary hosting — US-East; Birch Object Store — object storage — US-East; Cedar Metrics — service telemetry — US-East.", check: "carried from v1" },
+        { criterion: "data_residency", state: "supported-with-caveat", doc: "doc-04", page: 1, locator: "§ Service region", quote: "The customer-selected primary processing region is US-East. The supplied terms do not state that every support operation or every backup copy is restricted to the primary processing region.", check: "carried from v1" },
+        { criterion: "incident_notice", state: "supported", doc: "doc-04", page: 2, locator: "§ Security incident notice", quote: "Northstar will notify the customer without undue delay and no later than seventy-two (72) hours after confirming a security incident affecting the customer's content.", check: "carried from v1" },
+        { criterion: "retention_deletion", state: "supported", doc: "doc-05", page: 1, locator: "§ Termination and deletion, ¶2", quote: "Within thirty (30) calendar days after termination of the service, Northstar will delete customer content from its active production systems, except for information that it is legally required to retain.", check: "vr-01" },
+        { criterion: "security_assurance", state: "not-evidenced", doc: "doc-03", page: 2, locator: "§ Assurance limitations", quote: "No independent SOC 2 report, ISO certificate, penetration-test report or external assurance letter is included in the supplied demonstration packet.", check: "explicit gap recorded" }
+      ] }
+  ]
+};
+
+/* dossier artifact (mock) */
+const DOSSIER_ART = {
+  id: "art-02", name: "Decision dossier", space: "space-05-dos", task: "task-401",
+  version: { id: "ver-d1", v: "v1", stepCreated: 12, stepSubmitted: 12, sha: "1c63…4ed7", created: "14:09:10Z", submitted: "14:10:02Z", submittedBy: HUMANS.okafor },
+  accepted: { step: 12, time: "14:11:44Z", actor: HUMANS.okafor,
+    reason: "Dossier composes only accepted versions and records the outstanding assurance gap explicitly." }
+};
+
+/* ---------- executions (mock provider metadata) ------------------------------- */
+const EXECUTIONS = [
+  { id: "exec-01", step: 4, space: "space-02-dd", task: "task-101", agent: AGENTS.dd,
+    queued: "13:20:01Z", started: "13:20:04Z", completed: "13:23:41Z",
+    provider: "Fireworks (config)", model: "configured-fireworks-model", providerRequestId: "fw-req-8a12…mock",
+    tokensIn: 3842, tokensOut: 1265, maxOut: 4000,
+    summary: "Extracted criterion-level findings with page anchors from docs 01–04; flagged retention_deletion and security_assurance as not evidenced." },
+  { id: "exec-02", step: 6, space: "space-03-sec", task: "task-201", agent: AGENTS.sec,
+    queued: "13:28:10Z", started: "13:28:12Z", completed: "13:30:55Z",
+    provider: "Fireworks (config)", model: "configured-fireworks-model", providerRequestId: "fw-req-9b34…mock",
+    tokensIn: 2917, tokensOut: 884, maxOut: 4000,
+    summary: "Reviewed submitted evidence register v1 against assigned criteria; found retention_deletion unsupported; drafted cross-space input_required request (action taken under space mandate: coordination.create)." },
+  { id: "exec-03", step: 9, space: "space-02-dd", task: "task-101", agent: AGENTS.dd,
+    queued: "13:45:30Z", started: "13:45:33Z", completed: "13:46:58Z",
+    provider: "Fireworks (config)", model: "configured-fireworks-model", providerRequestId: "fw-req-ac56…mock",
+    tokensIn: 1508, tokensOut: 642, maxOut: 4000,
+    summary: "Analysed extracted page text of the human-supplied retention addendum; produced retention_deletion finding with page-1 quote; created new artifact version v2 (no edit to v1)." }
+];
+
+/* ---------- deterministic verification runs (mock) ----------------------------- */
+const VERIFICATIONS = [
+  { id: "vr-01", step: 9, version: "ver-02", check: "document_quote anchor check",
+    started: "13:48:40Z", finished: "13:49:02Z", result: "passed",
+    detail: "Quoted passage found verbatim in extracted text of doc-05 page 1; locator matches heading; criterion id retention_deletion exists in rubric v1.",
+    scope: "Deterministic structural check only: proves the quote occurs in the cited source at the cited position. Does not prove authenticity, currency or correct interpretation." },
+  { id: "vr-02", step: 11, version: "ver-02", check: "evidence completeness check (rubric v1)",
+    started: "14:01:05Z", finished: "14:01:30Z", result: "passed",
+    detail: "4 of 5 mandatory criteria have valid mapped evidence on this version; 1 explicit gap recorded (security_assurance — not evidenced in supplied packet).",
+    scope: "Coverage check only. Evidence completeness is not evidence correctness; acceptance remains a separate human decision." }
+];
+
+/* ---------- acceptance decisions (always human) --------------------------------- */
+const ACCEPTANCES = [
+  { id: "acc-01", step: 12, version: "ver-02", decision: "accepted", actor: HUMANS.reyes, time: "14:05:12Z",
+    criteriaRevision: "v1", verification: "vr-02",
+    reason: "Required source reference checked against the actual addendum page; quote matches; criterion retention_deletion satisfied by this version." },
+  { id: "acc-02", step: 12, version: "ver-d1", decision: "accepted", actor: HUMANS.okafor, time: "14:11:44Z",
+    criteriaRevision: "v1", verification: null,
+    reason: "Dossier composes only accepted versions and records the outstanding assurance gap explicitly. Owner outcome decision: proceed to next-stage discussion, conditional on independent assurance evidence being supplied — recorded by the owner as a human decision, not derived from any score." }
+];
+
+/* ---------- event ledger (mock replay; types from doc 05 taxonomy) --------------- */
+/* † = document.ingested is a storyboard-proposed extension, not in the frozen
+   doc-05 taxonomy — rendered distinctly in the ledger and flagged in doc 18. */
+const EVENTS = [
+  { step: 1, time: "13:00:21Z", type: "goal.created", actor: HUMANS.okafor, agg: GOAL.id, data: "title: Evaluate Northstar Data Systems · criteria: 5 (rubric v1)" },
+  { step: 1, time: "13:02:47Z", type: "goal.activated", actor: HUMANS.okafor, agg: GOAL.id, data: "from draft → active" },
+  { step: 2, time: "13:05:03Z", type: "source_space.created", actor: HUMANS.okafor, agg: "space-01-req", data: "Requirements" },
+  { step: 2, time: "13:05:10Z", type: "mandate.issued", actor: HUMANS.okafor, agg: "space-01-req", data: "allowed 4 ops · denied 5 ops" },
+  { step: 2, time: "13:06:15Z", type: "source_space.created", actor: HUMANS.okafor, agg: "space-02-dd", data: "Due Diligence" },
+  { step: 2, time: "13:06:22Z", type: "mandate.issued", actor: HUMANS.okafor, agg: "space-02-dd", data: "allowed 6 ops · denied 4 ops" },
+  { step: 2, time: "13:07:30Z", type: "source_space.created", actor: HUMANS.okafor, agg: "space-03-sec", data: "Security & Privacy Review" },
+  { step: 2, time: "13:07:38Z", type: "mandate.issued", actor: HUMANS.okafor, agg: "space-03-sec", data: "allowed 8 ops · denied 3 ops" },
+  { step: 2, time: "13:08:41Z", type: "source_space.created", actor: HUMANS.okafor, agg: "space-04-com", data: "Commercial Review" },
+  { step: 2, time: "13:08:47Z", type: "mandate.issued", actor: HUMANS.okafor, agg: "space-04-com", data: "allowed 3 ops · denied 3 ops" },
+  { step: 2, time: "13:09:52Z", type: "source_space.created", actor: HUMANS.okafor, agg: "space-05-dos", data: "Decision Dossier" },
+  { step: 2, time: "13:09:58Z", type: "mandate.issued", actor: HUMANS.okafor, agg: "space-05-dos", data: "allowed 7 ops · denied 2 ops" },
+  { step: 2, time: "13:11:20Z", type: "task.created", actor: HUMANS.okafor, agg: "task-101", data: "Extract vendor facts and page-anchored evidence (DD)" },
+  { step: 2, time: "13:11:24Z", type: "task.created", actor: HUMANS.okafor, agg: "task-201", data: "Assess security & privacy criteria (SEC)" },
+  { step: 2, time: "13:11:27Z", type: "task.created", actor: HUMANS.okafor, agg: "task-301", data: "Assess commercial and service terms (COM)" },
+  { step: 2, time: "13:11:31Z", type: "task.created", actor: HUMANS.okafor, agg: "task-401", data: "Assemble decision dossier (DOS)" },
+  { step: 2, time: "13:11:33Z", type: "dependency.created", actor: HUMANS.okafor, agg: "dep-401", data: "task-401 requires completion of task-201 (kind: required)" },
+  { step: 2, time: "13:11:34Z", type: "task.blocked", actor: null, agg: "task-401", data: "required dependency dep-401 pending → blocked (waiting)" },
+  { step: 3, time: "13:15:02Z", type: "document.ingested †", actor: HUMANS.okafor, agg: "doc-01", data: "northstar-company-overview.pdf · 2 pages · sha a1f0…9c02", ext: true },
+  { step: 3, time: "13:15:07Z", type: "document.ingested †", actor: HUMANS.okafor, agg: "doc-02", data: "northstar-subprocessor-register.pdf · 2 pages · sha b2e1…7d13", ext: true },
+  { step: 3, time: "13:15:11Z", type: "document.ingested †", actor: HUMANS.okafor, agg: "doc-03", data: "northstar-security-summary.pdf · 2 pages · sha c3d2…8e24", ext: true },
+  { step: 3, time: "13:15:16Z", type: "document.ingested †", actor: HUMANS.okafor, agg: "doc-04", data: "northstar-service-terms.pdf · 2 pages · sha d4c3…9f35", ext: true },
+  { step: 4, time: "13:20:00Z", type: "task.started", actor: HUMANS.osei, agg: "task-101", data: "T-101 started (DD)" },
+  { step: 4, time: "13:20:01Z", type: "execution.queued", actor: HUMANS.osei, agg: "exec-01", data: "agent-dd · configured-fireworks-model" },
+  { step: 4, time: "13:20:04Z", type: "execution.started", actor: AGENTS.dd, agg: "exec-01", data: "worker credential · scoped to mandate" },
+  { step: 4, time: "13:21:50Z", type: "task.started", actor: HUMANS.whitfield, agg: "task-301", data: "T-301 started (COM)" },
+  { step: 4, time: "13:23:41Z", type: "execution.completed", actor: AGENTS.dd, agg: "exec-01", data: "findings: 2 supported · 1 supported-with-caveat · 2 not evidenced" },
+  { step: 4, time: "13:23:41Z", type: "execution.usage_reported", actor: null, agg: "exec-01", data: "tokens in 3,842 · out 1,265 / 4,000 mandate cap" },
+  { step: 4, time: "13:23:55Z", type: "artifact.created", actor: AGENTS.dd, agg: "art-01/ver-01", data: "Vendor evidence register v1 — DRAFT (mutable)" },
+  { step: 5, time: "13:26:18Z", type: "artifact.submitted", actor: HUMANS.osei, agg: "art-01/ver-01", data: "v1 frozen immutable · sha 9f31…c8a5 · enters review" },
+  { step: 5, time: "13:26:20Z", type: "task.completed", actor: HUMANS.osei, agg: "task-101", data: "T-101 completed" },
+  { step: 5, time: "13:27:00Z", type: "task.completed", actor: HUMANS.whitfield, agg: "task-301", data: "T-301 completed (review note with anchors)" },
+  { step: 5, time: "13:28:02Z", type: "task.started", actor: HUMANS.reyes, agg: "task-201", data: "T-201 started — reviewing v1" },
+  { step: 6, time: "13:28:10Z", type: "execution.queued", actor: HUMANS.reyes, agg: "exec-02", data: "agent-sec · configured-fireworks-model" },
+  { step: 6, time: "13:28:12Z", type: "execution.started", actor: AGENTS.sec, agg: "exec-02", data: "worker credential · scoped to mandate" },
+  { step: 6, time: "13:30:55Z", type: "execution.completed", actor: AGENTS.sec, agg: "exec-02", data: "finding: retention_deletion unsupported in v1" },
+  { step: 6, time: "13:30:55Z", type: "execution.usage_reported", actor: null, agg: "exec-02", data: "tokens in 2,917 · out 884 / 4,000 mandate cap" },
+  { step: 6, time: "13:31:07Z", type: "coordination.requested", actor: AGENTS.sec, agg: "crq-0042", trace: "TR-0042", data: "SEC → DD · input_required · linked task-201 + ver-01" },
+  { step: 6, time: "13:31:08Z", type: "dependency.created", actor: null, agg: "dep-201", trace: "TR-0042", data: "task-201 requires CRQ-0042 output (kind: required)" },
+  { step: 6, time: "13:31:09Z", type: "task.blocked", actor: null, agg: "task-201", trace: "TR-0042", data: "required dependency dep-201 pending → blocked" },
+  { step: 7, time: "13:37:14Z", type: "coordination.acknowledged", actor: HUMANS.osei, agg: "crq-0042", trace: "TR-0042", data: "open → acknowledged · ack latency 6m 07s · dependency still unsatisfied" },
+  { step: 8, time: "13:44:30Z", type: "document.ingested †", actor: HUMANS.osei, agg: "doc-05", trace: "TR-0042", data: "WITHHELD ADDENDUM uploaded by human · 2 pages · sha e5d4…0a46", ext: true },
+  { step: 8, time: "13:44:41Z", type: "coordination.in_progress", actor: HUMANS.osei, agg: "crq-0042", trace: "TR-0042", data: "acknowledged → in_progress" },
+  { step: 8, time: "13:44:52Z", type: "coordination.responded", actor: HUMANS.osei, agg: "crq-0042", trace: "TR-0042", data: "response refs doc-05 · request NOT yet resolved" },
+  { step: 9, time: "13:45:30Z", type: "execution.queued", actor: HUMANS.osei, agg: "exec-03", data: "agent-dd · analyse addendum page text" },
+  { step: 9, time: "13:45:33Z", type: "execution.started", actor: AGENTS.dd, agg: "exec-03", data: "worker credential · scoped to mandate" },
+  { step: 9, time: "13:46:58Z", type: "execution.completed", actor: AGENTS.dd, agg: "exec-03", data: "retention_deletion finding + page-1 quote extracted" },
+  { step: 9, time: "13:46:58Z", type: "execution.usage_reported", actor: null, agg: "exec-03", data: "tokens in 1,508 · out 642 / 4,000 mandate cap" },
+  { step: 9, time: "13:47:10Z", type: "artifact.version_created", actor: AGENTS.dd, agg: "art-01/ver-02", trace: "TR-0042", data: "v2 created — new immutable version, v1 untouched" },
+  { step: 9, time: "13:47:25Z", type: "artifact.submitted", actor: AGENTS.dd, agg: "art-01/ver-02", trace: "TR-0042", data: "v2 frozen · sha 7b52…d9b6 · enters review" },
+  { step: 9, time: "13:47:26Z", type: "artifact.superseded", actor: null, agg: "art-01/ver-01", trace: "TR-0042", data: "v1 superseded by v2 (no review decision recorded on v1)" },
+  { step: 9, time: "13:48:40Z", type: "verification.started", actor: null, agg: "vr-01", trace: "TR-0042", data: "document_quote anchor check on ver-02" },
+  { step: 9, time: "13:49:02Z", type: "verification.passed", actor: null, agg: "vr-01", trace: "TR-0042", data: "quote found on doc-05 page 1 · criterion id matches rubric v1" },
+  { step: 10, time: "13:55:20Z", type: "coordination.resolved", actor: HUMANS.reyes, agg: "crq-0042", trace: "TR-0042", data: "responded → resolved by requester-side reviewer · total 24m 13s" },
+  { step: 10, time: "13:55:21Z", type: "dependency.satisfied", actor: null, agg: "dep-201", trace: "TR-0042", data: "task-201 prerequisite satisfied" },
+  { step: 10, time: "13:55:22Z", type: "task.unblocked", actor: null, agg: "task-201", trace: "TR-0042", data: "T-201 resumed · blocked duration 24m 13s" },
+  { step: 11, time: "14:01:05Z", type: "verification.started", actor: HUMANS.reyes, agg: "vr-02", trace: "TR-0042", data: "evidence completeness check (rubric v1) on ver-02" },
+  { step: 11, time: "14:01:30Z", type: "verification.passed", actor: null, agg: "vr-02", trace: "TR-0042", data: "4/5 criteria mapped · 1 explicit gap recorded (security_assurance)" },
+  { step: 12, time: "14:05:12Z", type: "acceptance.accepted", actor: HUMANS.reyes, agg: "ver-02", trace: "TR-0042", data: "HUMAN decision · reviewer S. Reyes · verification vr-02 · rubric v1" },
+  { step: 12, time: "14:05:40Z", type: "task.completed", actor: HUMANS.reyes, agg: "task-201", trace: "TR-0042", data: "T-201 completed" },
+  { step: 12, time: "14:05:41Z", type: "dependency.satisfied", actor: null, agg: "dep-401", data: "task-401 prerequisite (T-201 completion) satisfied" },
+  { step: 12, time: "14:05:42Z", type: "task.unblocked", actor: null, agg: "task-401", data: "T-401 unblocked · blocked duration 54m 08s" },
+  { step: 12, time: "14:08:00Z", type: "task.started", actor: HUMANS.okafor, agg: "task-401", data: "T-401 started — dossier assembly" },
+  { step: 12, time: "14:09:10Z", type: "artifact.created", actor: HUMANS.okafor, agg: "art-02/ver-d1", data: "Decision dossier v1 — composes accepted ver-02 only" },
+  { step: 12, time: "14:10:02Z", type: "artifact.submitted", actor: HUMANS.okafor, agg: "art-02/ver-d1", data: "dossier v1 frozen · sha 1c63…4ed7" },
+  { step: 12, time: "14:11:44Z", type: "acceptance.accepted", actor: HUMANS.okafor, agg: "ver-d1", data: "HUMAN decision · owner R. Okafor · outcome: proceed conditional on assurance evidence" },
+  { step: 12, time: "14:12:30Z", type: "goal.completed", actor: HUMANS.okafor, agg: GOAL.id, data: "all mandatory criteria addressed (4 supported · 1 explicit gap) · dossier accepted" }
+];
+EVENTS.forEach((e, i) => { e.seq = i + 1; });
+
+/* ---------- 12-step replay definition (single source for storyboard §4) -------- */
+const STEPS = [
+  { n: 0, id: "reset", title: "Fresh demo environment", screen: "#/overview",
+    judgeSees: "No goal exists yet. Overview and Space View show designed empty states that teach the next action (doc 10 §5).",
+    stateChanges: "Nothing persisted; empty-state copy points to goal creation.", events: [] },
+  { n: 1, id: "goal", title: "Create & activate the Goal Space", screen: "#/goal-new",
+    judgeSees: "Owner fills title, objective, constraints and 5 mandatory criteria (stable ids); activates. Goal header flips draft → active.",
+    stateChanges: "goal.created + goal.activated persisted; rubric v1 frozen with criterion ids.", events: ["goal.created", "goal.activated"] },
+  { n: 2, id: "spaces", title: "Provision Source Spaces + mandates", screen: "#/spaces",
+    judgeSees: "Five bounded spaces with leads, mandates (agent mandates visibly deny acceptance.decide, mandate.issue, goal.close) and 4 tasks; dossier task already waits on review task.",
+    stateChanges: "5× source_space.created + mandate.issued; task.created ×4; dependency.created (T-401←T-201); task.blocked (T-401 waiting).", events: ["source_space.created", "mandate.issued", "task.created", "dependency.created", "task.blocked"] },
+  { n: 3, id: "packet", title: "Upload initial packet (docs 1–4)", screen: "#/space/space-02-dd",
+    judgeSees: "Due Diligence documents panel lists 4 fictional PDFs with sha256, page counts and extraction status; the retention addendum is NOT present.",
+    stateChanges: "4 documents stored privately + page text extracted; hashes computed.", events: ["document.ingested †"] },
+  { n: 4, id: "analysis", title: "Execute Due Diligence analysis (EXEC-01)", screen: "#/space/space-02-dd",
+    judgeSees: "Real agent execution record: execution id, model, provider request id, token usage vs mandate cap, findings, limitations. Output is a DRAFT artifact v1 — not verified, not accepted.",
+    stateChanges: "task.started ×2; execution.queued/started/completed/usage_reported; artifact.created (v1 draft).", events: ["task.started", "execution.queued", "execution.started", "execution.completed", "execution.usage_reported", "artifact.created"] },
+  { n: 5, id: "submit", title: "Submit evidence register v1", screen: "#/contributions/ver-01",
+    judgeSees: "v1 freezes immutable (sha badge); enters review. Submitting ≠ accepting is labelled on the surface.",
+    stateChanges: "artifact.submitted (v1); T-101 + T-301 complete; SEC review task starts.", events: ["artifact.submitted", "task.completed", "task.started"] },
+  { n: 6, id: "request", title: "Cross-space request CRQ-0042 → real block", screen: "#/space-view",
+    judgeSees: "SEC agent execution finds the retention gap and opens input_required to Due Diligence; Space View topology shows the request edge; T-201 turns blocked (red) and the diagnosis banner names the cause and the dossier task it gates. Acknowledgement latency starts; evidence completeness shows 3/5.",
+    stateChanges: "coordination.requested (trace TR-0042); dependency.created; task.blocked (T-201).", events: ["execution.completed", "coordination.requested", "dependency.created", "task.blocked"] },
+  { n: 7, id: "acknowledge", title: "Due Diligence acknowledges", screen: "#/inbox",
+    judgeSees: "Request card state open → acknowledged with actor + time. Acknowledgement ≠ resolution is explicit: dependency stays blocked; lifecycle track shows it.",
+    stateChanges: "coordination.acknowledged (ack latency 6m 07s recorded); dependency unchanged.", events: ["coordination.acknowledged"] },
+  { n: 8, id: "addendum", title: "Human supplies the withheld addendum", screen: "#/inbox",
+    judgeSees: "Human (M. Osei) uploads northstar-data-retention-addendum.pdf — a document that did not exist in the space before — and responds to the request with the document reference. Request moves to responded, not resolved.",
+    stateChanges: "document.ingested (doc-05, human actor); coordination.in_progress + coordination.responded.", events: ["document.ingested †", "coordination.in_progress", "coordination.responded"] },
+  { n: 9, id: "revise", title: "New artifact version v2 + deterministic check", screen: "#/contributions/ver-02",
+    judgeSees: "Agent analyses the new page text and creates v2 — a new immutable version, v1 untouched and superseded. VR-01 anchor check passes: quote found verbatim on doc-05 page 1, criterion id matches. Evidence completeness 4/5.",
+    stateChanges: "execution ×4 events; artifact.version_created + submitted (v2); artifact.superseded (v1); verification.passed (VR-01).", events: ["artifact.version_created", "artifact.submitted", "artifact.superseded", "verification.passed"] },
+  { n: 10, id: "resolve", title: "Resolve & unblock", screen: "#/trace/TR-0042",
+    judgeSees: "SEC reviewer (human) explicitly resolves. Dependency satisfied, T-201 unblocked after 24m 13s. Trace view shows the full causal chain: request → ack → human document → v2 → check → resolve.",
+    stateChanges: "coordination.resolved; dependency.satisfied; task.unblocked (T-201).", events: ["coordination.resolved", "dependency.satisfied", "task.unblocked"] },
+  { n: 11, id: "verify", title: "Evidence-completeness check (VR-02)", screen: "#/contributions/ver-02",
+    judgeSees: "VR-02 runs on the exact version: 4/5 criteria mapped, 1 explicit gap (security_assurance) — counts with denominator, never a bare score. Verification ≠ acceptance labelled.",
+    stateChanges: "verification.started + verification.passed (VR-02 on ver-02).", events: ["verification.started", "verification.passed"] },
+  { n: 12, id: "accept+dossier", title: "Human acceptance → dossier", screen: "#/contributions/ver-02",
+    judgeSees: "S. Reyes (human) inspects the source page in the viewer and records Accept with reason — badge reads HUMAN DECISION with name + time, never an automatic 'approved'. T-401 unblocks; owner assembles dossier from accepted versions only; owner records the outcome decision; goal completes.",
+    stateChanges: "acceptance.accepted (ver-02, human); task.completed/unblocked chain; dossier artifact created+submitted+accepted (human); goal.completed.", events: ["acceptance.accepted", "task.unblocked", "artifact.submitted", "goal.completed"] }
+];
+
+/* step 12 in this prototype ends after acceptance + dossier; STEPS[12] covers both
+   the acceptance and dossier sub-moments — the replay control's "screen" links
+   to the version view; #/dossier shows the assembled outcome at step 12. */
+
+/* ---------- actors (view-as switch) -------------------------------------------- */
+const ACTOR_DEFS = [
+  { id: "guest", name: "Guest — public read-only", principal: null, human: false, caps: [], note: "Value before identity: full read-only Space View; actions prompt sign-in." },
+  { id: "owner", name: "R. Okafor — owner (human)", principal: "prin-7c11-okafor", human: true,
+    caps: ["goal.create", "goal.read", "goal.activate", "space.create", "mandate.issue", "task.create", "task.execute", "document.upload", "coordination.create", "coordination.respond", "coordination.resolve", "artifact.create", "artifact.submit", "verification.run", "acceptance.decide", "goal.close"] },
+  { id: "sec", name: "S. Reyes — SEC lead (human)", principal: "prin-9e33-reyes", human: true,
+    caps: ["space.read", "task.read", "task.execute", "coordination.create", "coordination.resolve", "verification.run", "acceptance.decide"] },
+  { id: "dd", name: "M. Osei — DD lead (human)", principal: "prin-8d22-osei", human: true,
+    caps: ["space.read", "task.read", "task.execute", "document.upload", "coordination.respond", "artifact.create", "artifact.submit"] },
+  { id: "agentdd", name: "agent-dd — Fireworks principal", principal: "prin-b1aa-agent-dd", human: false,
+    caps: ["task.read", "task.execute", "document.read", "artifact.create", "artifact.submit", "coordination.respond"],
+    denied: ["acceptance.decide", "mandate.issue", "goal.close"], note: "Agent principal: sees only its mandate; acceptance is denied and visibly so." }
+];
+
+/* the natural advance action for each step transition (n → n+1) */
+const ADVANCES = {
+  0: { label: "Create & activate goal", cap: "goal.create", human: false, to: 1 },
+  1: { label: "Provision Source Spaces + mandates", cap: "space.create", human: false, to: 2 },
+  2: { label: "Upload initial packet (docs 1–4)", cap: "document.upload", human: true, to: 3 },
+  3: { label: "Run Due Diligence execution (EXEC-01)", cap: "task.execute", human: false, to: 4 },
+  4: { label: "Submit evidence register v1", cap: "artifact.submit", human: false, to: 5 },
+  5: { label: "Open cross-space request CRQ-0042", cap: "coordination.create", human: false, to: 6, note: "Created by agent-sec execution under the SEC space mandate." },
+  6: { label: "Acknowledge request", cap: "coordination.respond", human: false, to: 7 },
+  7: { label: "Upload withheld addendum & respond", cap: "document.upload", human: true, to: 8, note: "Human-only action: the withheld document is supplied by a person, not seeded." },
+  8: { label: "Analyse addendum → create v2", cap: "task.execute", human: false, to: 9 },
+  9: { label: "Resolve request (requester side)", cap: "coordination.resolve", human: true, to: 10 },
+  10: { label: "Run evidence-completeness check (VR-02)", cap: "verification.run", human: false, to: 11 },
+  11: { label: "Accept v2 — human decision", cap: "acceptance.decide", human: true, to: 12, note: "Opens the decision dialog; acceptance is recorded against a named human principal." }
+};
+</script>
+
+<script>
+"use strict";
+/* ============================================================================
+   PROTOTYPE LOGIC — fixture replay engine + renderers (no network, no storage)
+   ========================================================================== */
+
+const ROUTES = ["overview","space-view","spaces","space","inbox","contributions","version","trace","events","dossier","goal-new","states","design"];
+
+const app = { step: 12, actor: "guest", route: { name: "space-view", params: [], query: {} }, tab: "topology" };
+
+/* ---------- tiny utils -------------------------------------------------- */
+const $ = (s, r) => (r || document).querySelector(s);
+const $$ = (s, r) => Array.from((r || document).querySelectorAll(s));
+const esc = s => String(s == null ? "" : s).replace(/[&<>"']/g, c => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const t2s = t => { const m = /(\d\d):(\d\d):(\d\d)/.exec(t || ""); return m ? (+m[1]) * 3600 + (+m[2]) * 60 + (+m[3]) : 0; };
+const fmtDur = s => { s = Math.max(0, Math.round(s)); const m = Math.floor(s / 60), r = s % 60; return m > 0 ? m + "m " + (r < 10 ? "0" : "") + r + "s" : r + "s"; };
+
+const FIXTURE_NOW = { 0: "—", 1: "13:02:47Z", 2: "13:11:34Z", 3: "13:15:16Z", 4: "13:23:55Z", 5: "13:28:02Z", 6: "13:31:09Z", 7: "13:37:14Z", 8: "13:44:52Z", 9: "13:49:02Z", 10: "13:55:22Z", 11: "14:01:30Z", 12: "14:12:30Z" };
+const now = () => FIXTURE_NOW[app.step];
+
+/* ---------- derived snapshot (pure functions of app.step) ---------------- */
+const stepOk = n => app.step >= n;
+const spacesAt = () => SPACES.filter(s => stepOk(s.step));
+const docsAt = () => DOCS.filter(d => stepOk(d.step));
+const eventsAt = () => EVENTS.filter(e => stepOk(e.step));
+const lastSeq = () => eventsAt().length ? eventsAt()[eventsAt().length - 1].seq : 0;
+const actorDef = () => ACTOR_DEFS.find(a => a.id === app.actor);
+const hasCap = c => { const a = actorDef(); return !!a && a.caps.includes(c) && !(a.denied || []).includes(c); };
+const spaceById = id => SPACES.find(s => s.id === id);
+const verById = id => (ARTIFACT.versions.find(v => v.id === id) || (DOSSIER_ART.version.id === id ? DOSSIER_ART.version : null));
+
+function crqAt() {
+  if (app.step < 6) return { present: false };
+  let state = "open", chip = "active";
+  if (app.step >= 10) { state = "resolved"; chip = "ok"; }
+  else if (app.step >= 8) { state = "responded · awaiting resolution"; chip = "waiting"; }
+  else if (app.step >= 7) { state = "acknowledged"; chip = "active"; }
+  return { present: true, state, chip };
+}
+function taskState(t) {
+  if (!stepOk(t.created)) return "not-created";
+  if (stepOk(t.completed)) return "completed";
+  const blocked = t.deps.some(d => stepOk(d.created) && !stepOk(d.satisfied));
+  if (blocked) return "blocked";
+  if (stepOk(t.started)) return "active";
+  return "ready";
+}
+function blockedTasks() { return TASKS.filter(t => taskState(t) === "blocked"); }
+function blockWindow(t) { // returns {start,end,ongoing,dur}
+  const d = t.deps.find(x => stepOk(x.created) && !stepOk(x.satisfied));
+  const starts = { "task-201": "13:31:09Z", "task-401": "13:11:34Z" };
+  const ends = { "task-201": "13:55:22Z", "task-401": "14:05:42Z" };
+  const start = starts[t.id], end = ends[t.id];
+  if (d) return { start, end: null, ongoing: true, dur: t2s(now()) - t2s(start) };
+  if (starts[t.id] && stepOk(t.completed)) return { start, end, ongoing: false, dur: t2s(end) - t2s(start) };
+  return null;
+}
+function criterionStates() {
+  // evidence mapping counted from SUBMITTED versions (drafts don't count)
+  const map = {};
+  GOAL.criteria.forEach(c => { map[c.id] = { state: "defined — awaiting evidence", chip: "neutral", accepted: false }; });
+  if (stepOk(5)) {
+    const v1 = ARTIFACT.versions[0];
+    v1.findings.forEach(f => {
+      map[f.criterion] = { state: f.state === "supported" ? "supported" : f.state === "supported-with-caveat" ? "supported (caveat recorded)" : f.state === "missing" ? "missing — no evidence in packet" : "not evidenced (explicit gap)", chip: f.state === "missing" ? "failed" : f.state === "not-evidenced" ? "waiting" : "ok" };
+    });
+  }
+  if (stepOk(9)) {
+    const f = ARTIFACT.versions[1].findings.find(x => x.criterion === "retention_deletion");
+    map.retention_deletion = { state: "supported (pending human acceptance)", chip: "ok", accepted: false };
+  }
+  if (stepOk(12)) { map.retention_deletion = { state: "supported · accepted (human)", chip: "ok", accepted: true }; }
+  return map;
+}
+function completeness() {
+  const map = criterionStates();
+  const num = GOAL.criteria.filter(c => ["supported", "supported (caveat recorded)", "supported (pending human acceptance)", "supported · accepted (human)"].includes(map[c.id].state)).length;
+  const gaps = GOAL.criteria.filter(c => !["supported", "supported (caveat recorded)", "supported (pending human acceptance)", "supported · accepted (human)"].includes(map[c.id].state)).map(c => c.id);
+  return { num, den: GOAL.criteria.length, gaps };
+}
+function ackLatency() {
+  if (app.step < 7) return { present: false, acknowledged: 0, of: 0 };
+  return { present: true, acknowledged: 1, of: 1, value: "6m 07s", req: "CRQ-0042", created: "13:31:07Z", ack: "13:37:14Z" };
+}
+function metrics3() {
+  const comp = completeness(), ack = ackLatency();
+  const blocks = blockedTasks().map(t => { const w = blockWindow(t); return { task: t.key, dur: fmtDur(w.dur), ongoing: true, since: w.start }; });
+  const resolved = (app.step >= 10 ? [{ task: "T-201", dur: "24m 13s", from: "13:31:09Z", to: "13:55:22Z" }] : []).concat(app.step >= 12 ? [{ task: "T-401", dur: "54m 08s", from: "13:11:34Z", to: "14:05:42Z" }] : []);
+  return {
+    ack: { id: "ack-latency",
+      label: "Acknowledgement latency",
+      value: ack.present ? ack.value : "—",
+      num: ack.acknowledged, den: ack.of, denLabel: ack.present ? " of 1 acknowledged request" : " of 0 acknowledged requests",
+      def: "Request creation → first valid acknowledgement (coordination.requested → coordination.acknowledged). Opening a page is not acknowledgement.",
+      samples: ack.present ? "n=1 acknowledged · individual value shown (median withheld until n\u22653) · CRQ-0042 13:31:07Z → 13:37:14Z" : "n=0 · no acknowledgements yet — nothing to measure",
+      fresh: now() + " · cursor " + lastSeq() },
+    blocked: { id: "blocked-duration",
+      label: "Blocked duration",
+      value: blocks.length ? fmtDur(blocks[0].dur) : (resolved.length ? resolved[0].dur : "0s"),
+      num: blocks.length, den: blocks.length + resolved.length, denLabel: " of " + (blocks.length + resolved.length) + " required-block instances",
+      def: "Time a task remains blocked by an unresolved required dependency (task.blocked → task.unblocked). Ongoing blocks show elapsed since the block event.",
+      samples: [blocks.map(b => b.task + " ongoing since " + b.since + " · elapsed " + b.dur).join(" · "), resolved.map(r => r.task + " resolved: " + r.dur + " (" + r.from + " → " + r.to + ")").join(" · "), "n=" + (blocks.length + resolved.length) + (blocks.length + resolved.length < 3 ? " · individual values shown (median withheld until n\u22653)" : "")].filter(Boolean).join(" · ") || "no blocked tasks",
+      fresh: now() + " · cursor " + lastSeq() },
+    comp: { id: "evidence-completeness",
+      label: "Evidence completeness",
+      value: comp.num + "/" + comp.den,
+      num: comp.num, den: comp.den, denLabel: " of " + comp.den + " mandatory criteria (rubric " + GOAL.rubric + ")",
+      def: "Required criteria with valid mapped evidence ÷ total required criteria. Coverage only — completeness is not correctness; acceptance is separate and human.",
+      samples: "n=5 criteria (rubric v1) · " + (comp.gaps.length ? "gaps recorded explicitly: " + comp.gaps.join(", ") : "no gaps") + (stepOk(12) ? " · accepted by human decision (S. Reyes, 14:05:12Z)" : stepOk(9) ? " · v2 in review — human acceptance pending" : ""),
+      fresh: now() + " · cursor " + lastSeq() }
+  };
+}
+function diagnosis() {
+  if (app.step >= 6 && app.step <= 9) return {
+    cls: "", glyph: "◆", sev: "BLOCKED — coordination failure detected",
+    html: "<b>Security &amp; Privacy Review is blocked</b> because request <span class='mono'>CRQ-0042</span> is awaiting the retention/deletion evidence from Due Diligence. The blocked task <span class='mono'>T-201</span> also gates the final dossier task <span class='mono'>T-401</span>.",
+    meta: "blocked since 13:31:09Z · last event " + eventsAt()[eventsAt().length - 1].type + " " + eventsAt()[eventsAt().length - 1].time + " · no ETA fabricated (doc 05 §6)",
+    action: "Recommended: ask Due Diligence to provide the missing source or record an explicit evidence gap.", affected: "affected: T-201, T-401 · root: CRQ-0042 (open trace TR-0042)"
+  };
+  if (app.step === 10) return {
+    cls: "resolved", glyph: "●", sev: "RESOLVED — dependency satisfied",
+    html: "<b>CRQ-0042 resolved</b> by S. Reyes (requester-side reviewer, human). Dependency <span class='mono'>dep-201</span> satisfied; <span class='mono'>T-201</span> unblocked after 24m 13s. <span class='mono'>T-401</span> still waits on T-201 completion.",
+    meta: "resolved 13:55:20Z · blocked window 13:31:09Z → 13:55:22Z", action: "Next: run the evidence-completeness check on v2, then a human acceptance decision.", affected: "affected: T-201 (unblocked), T-401 (still waiting)"
+  };
+  if (app.step >= 2 && app.step <= 5) return {
+    cls: "", glyph: "◇", sev: "WAITING — planned dependency, not a failure",
+    html: "<b>Dossier assembly (T-401) is waiting</b> on completion of the Security &amp; Privacy Review task <span class='mono'>T-201</span> (required dependency <span class='mono'>dep-401</span>). This is the designed sequence, not a coordination failure.",
+    meta: "waiting since 13:11:34Z · last event " + eventsAt()[eventsAt().length - 1].type, action: "No action needed while review is in progress.", affected: "affected: T-401"
+  };
+  if (app.step >= 11) return {
+    cls: "resolved", glyph: "●", sev: "NO OPEN BLOCKERS",
+    html: "<b>No required task is blocked.</b> T-201 completed its review after CRQ-0042 resolved; the explicit evidence gap (security_assurance) is recorded, not hidden.",
+    meta: "as of " + now(), action: stepOk(12) ? "Run complete — dossier accepted by human decision." : "Next: human acceptance decision on v2.", affected: ""
+  };
+  return null;
+}
+
+/* ---------- atoms --------------------------------------------------------- */
+function chip(cls, glyph, text, title) { return "<span class='chip " + cls + "'" + (title ? " title='" + esc(title) + "'" : "") + "><span class='glyph' aria-hidden='true'>" + glyph + "</span>" + esc(text) + "</span>"; }
+const CHIP_NEUTRAL = t => chip("neutral", "○", t), CHIP_ACTIVE = t => chip("active", "▶", t), CHIP_WAIT = t => chip("waiting", "◆", t), CHIP_FAIL = t => chip("failed", "■", t), CHIP_OK = t => chip("ok", "●", t);
+const MONO = (t, title) => "<span class='mono'" + (title ? " title='" + esc(title) + "'" : "") + ">" + esc(t) + "</span>";
+const mockLine = "<span class='mock-tag'>MOCK</span>";
+function statusChipForTask(t) { const s = taskState(t); return s === "blocked" ? CHIP_FAIL("blocked") : s === "active" ? CHIP_ACTIVE("active") : s === "completed" ? CHIP_OK("completed") : s === "ready" ? CHIP_NEUTRAL("ready") : CHIP_NEUTRAL("not created"); }
+function goalStatusChip() { if (app.step === 0) return CHIP_NEUTRAL("no goal"); if (app.step === 1) return CHIP_ACTIVE("active"); if (app.step >= 12) return CHIP_OK("completed"); return CHIP_ACTIVE("active"); }
+
+function metricCard(m) {
+  return "<div class='stat' data-metric='" + m.id + "' data-num='" + m.num + "' data-den='" + m.den + "'>" +
+    "<div class='stat-top'><span class='stat-label'>" + esc(m.label) + "</span><span class='stat-fresh'>as of " + esc(m.fresh) + "</span></div>" +
+    "<div class='stat-val'>" + esc(m.value) + "<span class='stat-den'>" + esc(m.denLabel) + "</span></div>" +
+    "<div class='stat-samples'>" + esc(m.samples) + "</div>" +
+    "<div class='stat-def'><b>Definition.</b> " + esc(m.def) + " <b>Never a bare number:</b> numerator/denominator, sample size and freshness are part of the value (frozen metric definitions, product-definitions §6).</div>" +
+    "</div>";
+}
+function panel(title, body, opts) {
+  opts = opts || {};
+  return "<section class='panel'><div class='panel-head'><h2>" + title + "</h2>" + (opts.sub ? "<span class='ph-sub'>" + opts.sub + "</span>" : "") + (opts.right ? "<span class='ph-right'>" + opts.right + "</span>" : "") + "</div>" +
+    "<div class='panel-body'>" + body + "</div>" + (opts.note ? "<div class='panel-note'>" + opts.note + "</div>" : "") + "</section>";
+}
+function actorGate(actionLabel, cap, opts) {
+  // returns the action button for the CURRENT actor, or a sign-in prompt for guests
+  opts = opts || {};
+  const adv = opts.advance;
+  if (app.actor === "guest") {
+    return "<button class='btn warn small' data-action='signin' data-why='" + esc(actionLabel) + "'>Sign in to " + esc(actionLabel.toLowerCase()) + "</button>";
+  }
+  if (!hasCap(cap)) {
+    const a = actorDef();
+    return "<span class='small muted'>Not authorized for " + esc(actionLabel.toLowerCase()) + " as " + esc(a.name.split(" — ")[0]) + (a.denied && a.denied.includes(cap) ? " — denied by mandate (" + esc(cap) + ")" : " — lacks capability " + esc(cap)) + ".</span>";
+  }
+  if (opts.humanOnly && !a_humanCheck()) { return "<span class='small muted'>Human principal required — agent principals cannot " + esc(actionLabel.toLowerCase()) + " (mandate denies " + esc(cap) + ").</span>"; }
+  return "<button class='btn primary small' data-action='advance' data-to='" + adv + "'" + (opts.modal ? " data-modal='accept'" : "") + ">" + esc(actionLabel) + "</button>";
+}
+function a_humanCheck() { const a = actorDef(); return !!a && a.human; }
+
+function advanceControl() {
+  const adv = ADVANCES[app.step];
+  if (!adv) return "<span class='small muted'>Run complete — 12 of 12 steps replayed. Use the stepper to replay any moment.</span>";
+  const gate = actorGate(adv.label, adv.cap, { advance: adv.to, humanOnly: adv.human, modal: app.step === 11 });
+  const note = adv.note ? " <span class='small muted'>" + esc(adv.note) + "</span>" : "";
+  return gate + note + " <span class='small muted'>(step " + app.step + " → " + adv.to + " · in the live app this is a real command with Idempotency-Key)</span>";
+}
+
+/* ---------- header / control / nav / ledger -------------------------------- */
+function renderHeader() {
+  $("#goalStrip").innerHTML = app.step === 0
+    ? "<span class='gtitle muted'>no goal selected</span>"
+    : "<span class='gtitle'>" + esc(GOAL.title) + "</span>" + MONO(GOAL.display + " · " + GOAL.id) + goalStatusChip() + "<span class='mock-tag'>FICTIONAL VENDOR</span>";
+  $("#authSlot").innerHTML = app.actor === "guest"
+    ? "<button class='btn quiet small' data-action='signin' data-why='act on this Goal Space'>Sign in</button>"
+    : "<button class='btn quiet small' data-action='signout'>Sign out</button>";
+  const sel = $("#actorSelect");
+  sel.innerHTML = ACTOR_DEFS.map(a => "<option value='" + a.id + "'" + (a.id === app.actor ? " selected" : "") + ">" + esc(a.name) + "</option>").join("");
+}
+function renderControl() {
+  const s = STEPS[app.step];
+  const dots = STEPS.map(st => "<button class='step-dot" + (st.n < app.step ? " done" : st.n === app.step ? " current" : "") + "' data-action='goto-step' data-n='" + st.n + "' title='Step " + st.n + ": " + esc(st.title) + "' aria-label='Step " + st.n + " " + esc(st.title) + "'>" + st.n + "</button>").join("");
+  $("#controlBar").innerHTML =
+    "<span class='cb-label'>Demo replay · fixture timeline (doc 06)</span>" +
+    "<div class='stepper' role='group' aria-label='Demo step replay'>" + dots +
+    "<button class='btn quiet small' data-action='goto-step' data-n='" + Math.max(0, app.step - 1) + "'>◀</button>" +
+    "<button class='btn quiet small' data-action='goto-step' data-n='" + Math.min(12, app.step + 1) + "'>▶</button></div>" +
+    "<span class='step-title'><b>Step " + s.n + "/12 — " + esc(s.title) + "</b> " + mockLine + "</span>" +
+    "<span class='btn-row'>" + advanceControl() + "</span>" +
+    "<div class='cb-detail'>" +
+    "<span><span class='k'>Judge sees</span>" + esc(s.judgeSees) + "</span>" +
+    "<span><span class='k'>State changes</span>" + esc(s.stateChanges) + "</span>" +
+    "<span><span class='k'>Screen</span><a href='" + s.screen + "'>" + s.screen + "</a></span>" +
+    "</div>";
+}
+function navItem(hash, label, count) {
+  const base = "#/" + app.route.name, h = hash.split("?")[0];
+  const on = h === base || h.startsWith(base + "/") || (base === "#/trace" && h.startsWith("#/trace"));
+  return "<a href='" + hash + "'" + (on ? " class='on'" : "") + ">" + label + (count != null ? "<span class='count'>" + count + "</span>" : "") + "</a>";
+}
+function renderNav() {
+  const openReq = crqAt().present && app.step < 10 ? 1 : 0;
+  $("#nav").innerHTML =
+    "<div class='nav-sec'>Workspace</div>" +
+    navItem("#/overview", "Overview") +
+    navItem("#/space-view", "Space View") +
+    navItem("#/spaces", "Source Spaces") +
+    navItem("#/inbox", "Coordination Inbox", openReq) +
+    navItem("#/contributions", "Contributions") +
+    navItem("#/trace/TR-0042", "Trace") +
+    navItem("#/events", "Event Ledger") +
+    "<div class='nav-sec'>Outcome</div>" +
+    navItem("#/dossier", "Decision Dossier") +
+    "<div class='nav-sec'>Setup &amp; system</div>" +
+    navItem("#/goal-new", "Goal setup") +
+    navItem("#/states", "States gallery") +
+    navItem("#/design", "Design system");
+}
+function renderLedger(flashing) {
+  const evs = eventsAt().slice(-10);
+  const rail = $("#ledgerRail");
+  rail.innerHTML = "<h3>Event ledger — mock replay " + mockLine + "</h3>" +
+    evs.map(e => "<div class='ledger-row" + (flashing && e.seq > flashing ? " new" : "") + "'><span class='lr-seq'>" + e.seq + "</span><span class='lr-type'" + (e.ext ? " style='color:var(--sc-mock-fg)'" : "") + " title='" + (e.ext ? "proposed extension — not in frozen doc-05 taxonomy (see doc 18 §4)" : "") + "'>" + esc(e.type) + "</span><span class='lr-time'>" + esc(e.time) + "</span></div>").join("") +
+    "<div class='ledger-sync' id='ledgerSync'><span>cursor " + lastSeq() + "/" + EVENTS.length + " · synced " + now() + " (mock)</span><button class='btn quiet small' data-action='reconnect'>simulate reconnect</button></div>";
+}
+
+/* ---------- views ------------------------------------------------------------ */
+function renderOverview() {
+  if (app.step === 0) return panel("Goal Overview", emptyState("◇", "No Goal Space yet", "This environment is empty by design. A project owner creates the Goal Space — objective, constraints and definition-of-done criteria — before any workstream exists.", "#/goal-new", "Create a Goal Space (owner)"));
+  const map = criterionStates(), comp = completeness();
+  const dod = "<div class='tbl-wrap'><table class='tbl'><tr><th>Criterion id</th><th>Criterion</th><th>Mandatory</th><th>State</th><th>Evidence</th></tr>" +
+    GOAL.criteria.map(c => {
+      const st = map[c.id];
+      const ev = st.state.startsWith("supported") ? "<a href='#/contributions/ver-02'>ver-02 anchor</a>" : "<span class='muted small'>—</span>";
+      return "<tr><td class='mono'>" + esc(c.id) + "</td><td>" + esc(c.title) + "</td><td>" + (c.mandatory ? CHIP_NEUTRAL("mandatory") : "optional") + "</td><td>" + (st.accepted ? CHIP_OK("accepted · human") : "<span class='chip " + st.chip + "'><span class='glyph'>●</span>" + esc(st.state) + "</span>") + "</td><td class='small'>" + ev + "</td></tr>";
+    }).join("") + "</table></div>";
+  const subV = (stepOk(5) ? 1 : 0) + (stepOk(9) ? 1 : 0) + (stepOk(12) ? 1 : 0);
+  const accV = stepOk(12) ? 2 : 0;
+  const counts =
+    "<div class='stats-row'>" +
+    metricCard({ id: "overview-accepted", label: "Accepted contributions", value: String(accV), num: accV, den: subV, denLabel: " of " + subV + " submitted artifact versions", def: "Accepted (human decision) ÷ submitted immutable versions. Superseded versions count in the denominator and are not rework.", samples: stepOk(12) ? "ver-02 accepted 14:05:12Z (S. Reyes) · dossier ver-d1 accepted 14:11:44Z (R. Okafor) · ver-01 superseded before decision" : stepOk(9) ? "ver-01 in review · ver-02 in review — no human decisions yet" : "ver-01 in review — no human decisions yet", fresh: now() + " · cursor " + lastSeq() }) +
+    metricCard({ id: "overview-open-req", label: "Open coordination requests", value: String(crqAt().present && app.step < 10 ? 1 : 0), num: crqAt().present && app.step < 10 ? 1 : 0, den: 1, denLabel: " of 1 request created in this goal", def: "Count of requests in open, acknowledged, in_progress or disputed states. A count, not a quality score (doc 05 §5C).", samples: crqAt().present ? "CRQ-0042 · current state: " + crqAt().state : "none created", fresh: now() + " · cursor " + lastSeq() }) +
+    metricCard({ id: "overview-unresolved", label: "Unresolved mandatory criteria", value: String(comp.gaps.length), num: comp.gaps.length, den: comp.den, denLabel: " of " + comp.den + " mandatory criteria", def: "Mandatory criteria without valid mapped evidence. Gaps are recorded explicitly and carried into the dossier — never hidden by a score.", samples: comp.gaps.length ? "gaps: " + comp.gaps.join(", ") : "none", fresh: now() + " · cursor " + lastSeq() }) +
+    "</div>";
+  const spaceCards = "<div class='grid3'>" + spacesAt().map(sp => {
+    const tasks = TASKS.filter(t => t.space === sp.id);
+    const blocked = tasks.filter(t => taskState(t) === "blocked").length;
+    return "<div class='panel' style='margin:0'><div class='panel-head'><h3><a href='#/space/" + sp.id + "'>" + esc(sp.name) + "</a></h3><span class='ph-sub'>" + MONO(sp.key) + "</span></div><div class='panel-body'>" +
+      "<div class='small muted'>" + esc(sp.purpose) + "</div><div class='kv' style='margin-top:8px'>" +
+      "<dt>Lead</dt><dd>" + esc(sp.lead.name) + " <span class='small muted'>(" + esc(sp.lead.role.split(" · ")[1]) + ")</span></dd>" +
+      "<dt>Contributors</dt><dd>" + sp.contributors.map(c => esc(c.name)).join(", ") + "</dd>" +
+      "<dt>Tasks</dt><dd>" + tasks.length + " total · " + tasks.filter(t => taskState(t) === "active").length + " active · " + blocked + " blocked</dd>" +
+      "<dt>Status</dt><dd>" + (blocked ? CHIP_FAIL("1+ task blocked") : CHIP_ACTIVE("operating")) + " <span class='small muted'>lifecycle: active</span></dd>" +
+      "</div></div></div>";
+  }).join("") + "</div>";
+  return "<div class='view-head'><h1>Goal Overview</h1><span class='vh-sub'>" + MONO(GOAL.id) + " · rubric " + GOAL.rubric + " · owner R. Okafor (human)</span></div>" +
+    "<div class='notice'>DEMO MOCK — FICTIONAL VENDOR. Fixture replay of step " + app.step + "/12; not live data.</div>" +
+    panel("Objective", "<p style='margin:0'>" + esc(GOAL.objective) + "</p><div class='small muted' style='margin-top:8px'><b>Constraints.</b> " + GOAL.constraints.map(esc).join(" · ") + "</div>", { right: goalStatusChip() }) +
+    counts +
+    panel("Definition of done — criteria checklist", dod, { sub: "stable criterion ids · rubric " + GOAL.rubric, note: "criteria are evaluation criteria, not automatic certifications — every 'accepted' state traces to a human decision" }) +
+    panel("Source Spaces — " + spacesAt().length + " of 5 provisioned", spaceCards, { sub: "lifecycle vs operational status kept distinct (doc 05 §5A)" });
+}
+
+function renderSpaceView() {
+  const d = diagnosis();
+  const tabs = "<div class='tabs' role='tablist'>" + [["topology", "Topology"], ["trace", "Trace"], ["health", "Health"]].map(t => "<button class='tab" + (app.tab === t[0] ? " on" : "") + "' role='tab' aria-selected='" + (app.tab === t[0]) + "' data-action='tab' data-tab='" + t[0] + "'>" + t[1] + "</button>").join("") + "</div>";
+  let body = "";
+  if (app.step === 0) body = emptyState("◇", "No Goal Space", "Space View projects a Goal Space's topology, coordination and health. Once the owner creates the goal and provisions Source Spaces, this surface fills from the space-view projection endpoint — never from hardcoded percentages.", "#/goal-new", "Create a Goal Space (owner)");
+  else if (app.tab === "topology") body = topoGraph() + topoList();
+  else if (app.tab === "trace") body = tracePicker() + renderTraceBody();
+  else body = healthBody();
+  return "<div class='view-head'><h1>Space View</h1><span class='vh-sub'>topology · trace · health — projection of the durable event ledger (doc 05)</span></div>" +
+    "<div class='notice'>DEMO MOCK — FICTIONAL VENDOR · read-only public projection — value before identity (doc 18 §7). " + (app.actor === "guest" ? "You are viewing as Guest: everything is inspectable; acting requires sign-in." : "Viewing as " + esc(actorDef().name) + ".") + "</div>" +
+    (d ? "<div class='diagnosis " + d.cls + "'><span class='d-glyph' aria-hidden='true'>" + d.glyph + "</span><div><div class='small'><b>" + d.sev + "</b></div><div class='small' style='margin-top:3px'>" + d.html + "</div><div class='d-meta'>" + esc(d.meta) + (d.affected ? " · " + esc(d.affected) : "") + "</div><div class='small muted' style='margin-top:4px'>" + esc(d.action) + "</div></div></div>" : "") +
+    tabs + body;
+}
+function topoGraph() {
+  const crq = crqAt();
+  const goalNode = "<div class='tnode' style='display:inline-block;min-width:280px;border-color:var(--sc-node-goal-line)'><div class='tn-inner'><div class='tn-name'>" + esc(GOAL.title) + " " + MONO(GOAL.display) + "</div><div class='tn-meta'>Goal Space · " + goalStatusChip() + "</div></div></div>";
+  const nodes = SPACES.map(sp => {
+    const tasks = TASKS.filter(t => t.space === sp.id && stepOk(t.created));
+    const blocked = tasks.filter(t => taskState(t) === "blocked").length;
+    const active = tasks.filter(t => taskState(t) === "active").length;
+    const done = tasks.filter(t => taskState(t) === "completed").length;
+    return "<div class='tnode" + (blocked ? " blocked" : "") + "' id='node-" + sp.id + "'><a class='tn-link' href='#/space/" + sp.id + "' aria-label='" + esc(sp.name) + " detail'></a><div class='tn-inner'>" +
+      "<div class='tn-name'>" + esc(sp.name) + "</div><div class='tn-meta'>" + MONO(sp.key) + " · lead " + esc(sp.lead.name) + "</div>" +
+      "<div class='tn-chips'>" + (blocked ? CHIP_FAIL(blocked + " blocked") : "") + (active ? CHIP_ACTIVE(active + " active") : "") + (done ? CHIP_OK(done + " done") : "") + (sp.id === "space-01-req" ? CHIP_NEUTRAL("rubric v1 · 5 criteria") : tasks.length === 0 ? CHIP_NEUTRAL("no tasks yet") : "") + "</div>" +
+      "</div></div>";
+  }).join("");
+  const strip = crq.present ? "<div class='crq-strip' id='crqStrip'>" +
+    "<span class='small muted'>request</span> " + MONO("CRQ-0042") + " <span class='chip " + crq.chip + "'><span class='glyph'>▶</span>" + esc(crq.state) + "</span>" +
+    "<span class='small muted'>SEC → DD · input_required · retention_deletion · dependency " + MONO("dep-201") + " gates T-201 · <a href='#/trace/TR-0042'>open trace</a></span></div>" : "";
+  return "<div class='topo-wrap'><svg class='topo-svg' id='topoSvg' aria-hidden='true'></svg>" +
+    "<div class='topo-goal' id='node-goal'>" + goalNode + "</div>" +
+    "<div class='crq-strip' style='visibility:hidden' id='mandateSpacer'></div>" +
+    "<div class='topo-row'>" + nodes + "</div>" + strip + "</div>";
+}
+function topoList() {
+  const crq = crqAt();
+  return "<div class='topo-list'><div class='small muted' style='margin-bottom:8px'>Mobile/list representation of the same topology — the graph is never the only access path (doc 10 §6).</div>" +
+    "<div class='tl-row'><b>Goal Space</b> — " + esc(GOAL.title) + " " + MONO(GOAL.display) + " · " + (app.step >= 12 ? "completed" : "active") + "</div>" +
+    SPACES.filter(s => stepOk(s.step)).map(sp => {
+      const tasks = TASKS.filter(t => t.space === sp.id && stepOk(t.created));
+      return "<div class='tl-row'><b><a href='#/space/" + sp.id + "'>" + esc(sp.name) + "</a></b> " + MONO(sp.key) + " · lead " + esc(sp.lead.name) + " · " + tasks.map(t => t.key + " " + taskState(t)).join(", ") + (sp.id === "space-03-sec" && crq.present ? "<div class='small'>↳ outgoing request CRQ-0042 → Due Diligence · " + esc(crq.state) + "</div>" : "") + (sp.id === "space-02-dd" && crq.present ? "<div class='small'>↳ incoming request CRQ-0042 from Security &amp; Privacy Review · " + esc(crq.state) + "</div>" : "") + "</div>";
+    }).join("") + "</div>";
+}
+function healthBody() {
+  const m = metrics3(), crq = crqAt();
+  const vrPassed = (stepOk(9) ? 1 : 0) + (stepOk(11) ? 1 : 0);
+  const table = "<div class='tbl-wrap'><table class='tbl'><tr><th>Health signal</th><th>Value (with denominator)</th><th>Caveat</th></tr>" +
+    "<tr><td>Open requests</td><td>" + (crq.present && app.step < 10 ? "1 of 1 created" : "0 of 1 created") + "</td><td class='small muted'>count, not a quality score</td></tr>" +
+    "<tr><td>Required blocked tasks</td><td>" + blockedTasks().length + " of " + TASKS.filter(t => stepOk(t.created)).length + " tasks</td><td class='small muted'>recomputed from dependency state</td></tr>" +
+    "<tr><td>Time to resolve</td><td>" + (app.step >= 10 ? "24m 13s · CRQ-0042 (n=1, individual value)" : "— no resolved requests yet") + "</td><td class='small muted'>unresolved requests never averaged in as zero</td></tr>" +
+    "<tr><td>Verification outcomes</td><td>passed " + vrPassed + " · failed 0 · inconclusive 0 · error 0 (of " + vrPassed + " runs)</td><td class='small muted'>inconclusive never combined with passed</td></tr>" +
+    "<tr><td>Artifact rework</td><td>0 of 2 versions revision-requested/rejected · 1 superseded (not rework)</td><td class='small muted'>every new version is not rework</td></tr>" +
+    "</table></div>";
+  return "<div class='stats-row'>" + metricCard(m.ack) + metricCard(m.blocked) + metricCard(m.comp) + "</div>" +
+    panel("Health signals — exact definitions with caveats (doc 05 §5C)", table, { note: "no aggregate health/productivity score in the MVP — by frozen decision (product-definitions §6, doc 05 §5C)" });
+}
+function tracePicker() {
+  return "<div class='small muted' style='margin-bottom:8px'>Trace selected: <span class='mono'>TR-0042</span> — the retention-evidence coordination journey (the only trace in this fixture run). <a href='#/trace/TR-0042'>standalone trace view →</a></div>";
+}
+
+function renderSpaces() {
+  if (app.step === 0) return panel("Source Spaces", emptyState("◇", "No Source Spaces", "Source Spaces are bounded, mandated workstreams created by the goal owner after the Goal Space exists. Each carries a responsibility statement, members and an explicit mandate.", "#/goal-new", "Create the Goal Space first"));
+  return "<div class='view-head'><h1>Source Spaces</h1><span class='vh-sub'>" + spacesAt().length + " of 5 provisioned · bounded mandates · fictional demo</span></div>" +
+    "<div class='notice'>DEMO MOCK — FICTIONAL VENDOR · mandates are visible boundaries, not hidden policy (doc 18 §2.4)</div>" +
+    "<div class='grid3'>" + spacesAt().map(sp => spaceCard(sp)).join("") + "</div>";
+}
+function spaceCard(sp) {
+  const tasks = TASKS.filter(t => t.space === sp.id && stepOk(t.created));
+  const blocked = tasks.filter(t => taskState(t) === "blocked").length;
+  return "<div class='panel' style='margin:0'><div class='panel-head'><h3><a href='#/space/" + sp.id + "'>" + esc(sp.name) + "</a></h3><span class='ph-sub'>" + MONO(sp.key) + "</span><span class='ph-right'>" + (blocked ? CHIP_FAIL(blocked + " blocked") : CHIP_ACTIVE("active")) + "</span></div><div class='panel-body'>" +
+    "<div class='small'>" + esc(sp.responsibility) + "</div>" +
+    "<div class='kv' style='margin-top:10px'><dt>Lead</dt><dd>" + esc(sp.lead.name) + "</dd><dt>Members</dt><dd>" + sp.contributors.map(c => esc(c.name)).join(", ") + "</dd><dt>Mandate</dt><dd class='small'>" + sp.mandate.allowed.length + " allowed · " + sp.mandate.denied.length + " denied operations</dd><dt>Tasks</dt><dd class='small'>" + (tasks.length ? tasks.map(t => t.key + " " + taskState(t)).join(" · ") : "none") + "</dd></div>" +
+    "</div><div class='panel-note'>context policy: goal context ✓ · published artifacts ✓ · other spaces' private drafts ✗</div></div>";
+}
+
+function renderSpaceDetail(id) {
+  const sp = spaceById(id);
+  if (!sp || !stepOk(sp.step)) return panel("Source Space", emptyState("◇", "Space not available", "This Source Space does not exist at the current replay step, or is not visible to you. Spaces appear when the owner provisions them (step 2).", "#/spaces", "Back to Source Spaces"));
+  const tasks = TASKS.filter(t => t.space === sp.id);
+  const docs = docsAt();
+  const execs = EXECUTIONS.filter(e => e.space === sp.id && stepOk(e.step));
+  const crq = crqAt();
+  const mandate = "<div class='mandate-grid'><div class='mandate-col allow'><h4>Allowed operations (" + sp.mandate.allowed.length + ")</h4>" + sp.mandate.allowed.map(o => "<span class='op-chip allow'>" + esc(o) + "</span>").join("") + "</div>" +
+    "<div class='mandate-col deny'><h4>Denied operations (" + sp.mandate.denied.length + ")</h4>" + sp.mandate.denied.map(o => "<span class='op-chip deny' title='denied by mandate'>" + esc(o) + "</span>").join("") + "</div></div>" +
+    "<div class='kv' style='margin-top:12px'><dt>Resource limits</dt><dd class='mono'>max_executions " + sp.mandate.limits.max_executions + " · max_output_tokens " + sp.mandate.limits.max_output_tokens + (sp.mandate.limits.max_executions ? " (used " + execs.length + "/" + sp.mandate.limits.max_executions + ")" : "") + "</dd>" +
+    "<dt>Context policy</dt><dd class='small'>read goal context " + (sp.context.read_goal_context ? "✓" : "✗") + " · read published artifacts " + (sp.context.read_published_artifacts ? "✓" : "✗") + " · read other spaces' private drafts " + (sp.context.read_other_private_drafts ? "✓" : "✗") + "</dd></div>";
+  const tasksHtml = "<div class='tbl-wrap'><table class='tbl'><tr><th>Task</th><th>Title</th><th>State</th><th>Dependencies</th></tr>" + tasks.map(t => {
+    const deps = t.deps.map(d => "<span class='small'>" + MONO(d.id) + " requires " + esc(d.on) + " — " + (stepOk(d.satisfied) ? CHIP_OK("satisfied") : CHIP_FAIL("pending → task blocked")) + "</span>").join("<br>") || "<span class='muted small'>none</span>";
+    return "<tr><td class='mono'>" + t.key + "</td><td class='small'>" + esc(t.title) + (t.note ? "<div class='small muted'>" + esc(t.note) + "</div>" : "") + "</td><td>" + statusChipForTask(t) + "</td><td>" + deps + "</td></tr>";
+  }).join("") + "</table></div>";
+  const docsHtml = "<div class='tbl-wrap'><table class='tbl'><tr><th>Document</th><th>Version</th><th>Pages</th><th>sha256</th><th>Extraction</th></tr>" +
+    (sp.id === "space-02-dd" ? docs.map(d => "<tr><td class='small'>" + esc(d.file) + " " + (d.withheld ? "<span class='mock-tag'>WITHHELD→HUMAN-SUPPLIED</span>" : "") + "</td><td class='mono'>" + esc(d.version) + " (" + esc(d.date) + ")</td><td class='mono'>p.1–" + d.pages + "</td><td class='mono'>" + esc(d.sha) + "</td><td class='small'>" + CHIP_OK("text extracted") + "</td></tr>").join("") : "<tr><td colspan='5' class='small muted'>Goal-level documents are held by Due Diligence for this fixture run; this space sees published artifacts and goal context per its policy, not other spaces' private drafts.</td></tr>") + "</table></div>";
+  const reqHtml = !crq.present ? "<div class='empty' style='padding:24px'><h3>No coordination requests yet</h3><p class='small muted'>Cross-space requests appear here the moment either side creates one — with state, due info and the actions your principal is authorized to perform.</p></div>" :
+    (sp.id === "space-03-sec" ? "<div class='small'>Outgoing: <a href='#/inbox'>" + MONO("CRQ-0042") + "</a> → Due Diligence · " + esc(crq.state) + "</div>" : sp.id === "space-02-dd" ? "<div class='small'>Incoming: <a href='#/inbox'>" + MONO("CRQ-0042") + "</a> ← Security &amp; Privacy Review · " + esc(crq.state) + "</div>" : "<div class='small muted'>No requests involving this space.</div>");
+  const execHtml = execs.length ? "<div class='tbl-wrap'><table class='tbl'><tr><th>Execution</th><th>Agent</th><th>Model</th><th>Provider req</th><th>Tokens (out/cap)</th><th>Status</th></tr>" + execs.map(e => "<tr><td class='mono'>" + esc(e.id) + "</td><td class='small'>" + esc(e.agent.name) + "</td><td class='mono small'>" + esc(e.model) + "</td><td class='mono'>" + esc(e.providerRequestId) + "</td><td class='mono'>" + e.tokensOut.toLocaleString("en-US") + "/" + e.maxOut.toLocaleString("en-US") + "</td><td>" + CHIP_OK("completed " + e.completed) + "</td></tr>").join("") + "</table></div><div class='small muted' style='margin-top:8px'>Executions run under the space mandate with scoped worker credentials — never the database service-role key (doc 03 §2). Provider metadata is fixture-mock in this prototype; in the live run it is the actual Fireworks request/response (doc 06 §8).</div>" : "<div class='empty' style='padding:24px'><h3>No executions yet</h3><p class='small muted'>" + (sp.mandate.limits.max_executions === 0 ? "This space's mandate allows no agent executions (max_executions 0) — human work only." : "Agent executions for this space appear here with model, provider request id and token usage against the mandate cap.") + "</p></div>";
+  return "<div class='view-head'><h1>" + esc(sp.name) + "</h1><span class='vh-sub'>" + MONO(sp.id) + " · lead " + esc(sp.lead.name) + " · goal " + MONO(GOAL.display) + "</span></div>" +
+    "<div class='notice'>DEMO MOCK — FICTIONAL VENDOR · private drafts of other spaces are never shown here (context policy)</div>" +
+    panel("Responsibility &amp; mandate", "<p class='small' style='margin:0 0 10px'><b>Purpose.</b> " + esc(sp.purpose) + " <b>Responsibility.</b> " + esc(sp.responsibility) + "</p>" + mandate, { sub: "mandate rev 1 · issued at provisioning" }) +
+    panel("Members", "<div class='kv'><dt>Lead</dt><dd>" + esc(sp.lead.name) + " — " + esc(sp.lead.role) + " " + MONO(sp.lead.id) + "</dd>" + sp.contributors.filter(c => c !== sp.lead).map(c => "<dt>Contributor</dt><dd>" + esc(c.name) + " — " + esc(c.role) + (c.model ? " · " + esc(c.model) : "") + " " + MONO(c.id) + "</dd>").join("") + "</div>") +
+    panel("Tasks &amp; dependencies", tasksHtml) +
+    panel("Documents accessible to this space", docsHtml, { sub: docs.length + " of 5 fixture documents ingested" }) +
+    panel("Coordination requests", reqHtml) +
+    panel("Execution history &amp; usage", execHtml);
+}
+
+function renderInbox() {
+  const crq = crqAt();
+  if (!crq.present) return "<div class='view-head'><h1>Coordination Inbox</h1><span class='vh-sub'>state-specific actions only — never an action you're not authorized to perform (doc 10 §3D)</span></div>" +
+    panel("Requests", emptyState("◇", "Inbox is empty", "No coordination requests exist at this step. When a space needs input from another space, a request lands here for the recipient — with type, linked objects, required output and the actions you may take. Nothing arrives by chat transcript.", null));
+  const adv = ADVANCES[app.step];
+  let actions = "<span class='small muted'>No actions for this state — request is " + esc(crq.state) + ".</span>";
+  if (adv && [6, 7, 8, 9].includes(app.step)) actions = actorGate(adv.label, adv.cap, { advance: adv.to, humanOnly: adv.human, modal: false }) + " <span class='small muted'>acknowledging ≠ resolving · responding ≠ resolving — resolution is a separate, authorized act (doc 10 §5)</span>";
+  const lc = lifecycleTrack();
+  return "<div class='view-head'><h1>Coordination Inbox</h1><span class='vh-sub'>1 request · viewing as " + esc(actorDef().name) + "</span></div>" +
+    "<div class='notice'>DEMO MOCK — FICTIONAL VENDOR</div>" +
+    panel("CRQ-0042 · input_required — " + esc(CRQ.title),
+      "<div class='kv'><dt>From → to</dt><dd>Security &amp; Privacy Review → Due Diligence</dd>" +
+      "<dt>Description</dt><dd class='small'>" + esc(CRQ.description) + "</dd>" +
+      "<dt>Required output</dt><dd class='small mono'>" + esc(CRQ.requiredOutput.kind) + " · criterion " + esc(CRQ.requiredOutput.criterion_ids[0]) + "</dd>" +
+      "<dt>Linked objects</dt><dd class='small'>task <a href='#/space/space-03-sec'>" + MONO("T-201") + "</a> · version <a href='#/contributions/" + (stepOk(9) ? "ver-02" : "ver-01") + "'>" + MONO(stepOk(9) ? "ver-02" : "ver-01") + "</a> · dependency " + MONO("dep-201") + "</dd>" +
+      "<dt>State</dt><dd><span class='chip " + crq.chip + "'><span class='glyph'>▶</span>" + esc(crq.state) + "</span> since " + esc(crqSince()) + "</dd>" +
+      (stepOk(7) ? "<dt>Measured</dt><dd class='small mono'>acknowledgement latency 6m 07s · created 13:31:07Z → ack 13:37:14Z · n=1 (numerator 1 of 1 acknowledged)" + (app.step >= 10 ? " · time-to-resolve 24m 13s · n=1" : "") + "</dd>" : "") +
+      "<dt>Due</dt><dd class='small muted'>none set — overdue flags only exist when a due time exists (doc 05 §6)</dd></div>" +
+      lc +
+      "<div class='btn-row' style='margin-top:12px'>" + actions + "</div>",
+      { right: MONO(CRQ.id), note: "created by agent-sec execution under the SEC mandate (coordination.create allowed) · trace TR-0042" });
+}
+function crqSince() { return app.step >= 10 ? CRQ.resolved.time : app.step >= 8 ? CRQ.responded.time : app.step >= 7 ? CRQ.acknowledged.time : CRQ.created.time; }
+function lifecycleTrack() {
+  const stages = [["created", CRQ.created], ["acknowledged", CRQ.acknowledged], ["responded", CRQ.responded], ["resolved", CRQ.resolved]];
+  const idx = app.step >= 10 ? 3 : app.step >= 8 ? 2 : app.step >= 7 ? 1 : 0;
+  return "<div class='lifecycle' role='img' aria-label='Request lifecycle: created, acknowledged, responded, resolved; currently " + stages[idx][0] + "'>" +
+    stages.map((s, i) => "<div class='lc-node" + (i <= idx ? (i === idx && idx < 3 ? " current" : " done") : "") + "'><div class='lc-dot'></div><div class='lc-label'>" + s[0] + "</div><div class='lc-time'>" + (stepOk(s[1].step) ? s[1].time + " · " + esc(s[1].actor.name) : "—") + "</div></div>" + (i < 3 ? "<div class='lc-link" + (i < idx ? " done" : "") + "'></div>" : "")).join("") +
+    "</div><div class='lifecycle-note'>created → acknowledged → responded → resolved. Acknowledgement does not satisfy the dependency; only authorized resolution does. Current stage: <b>" + stages[idx][0] + "</b>.</div>";
+}
+
+function renderContributions() {
+  if (app.step < 4) return "<div class='view-head'><h1>Contributions</h1><span class='vh-sub'>versioned artifacts · source-anchored evidence</span></div>" + panel("Contributions", emptyState("◇", "No contributions yet", "Contributions are versioned artifacts with source-anchored evidence. The Due Diligence execution (step 4) produces the first draft; a contributor submits an exact version for review.", "#/space-view", "Watch Space View"));
+  const rows = [];
+  if (stepOk(4)) rows.push(contribRow(ARTIFACT.versions[0]));
+  if (stepOk(9)) rows.push(contribRow(ARTIFACT.versions[1]));
+  if (stepOk(12)) rows.push(contribRow(DOSSIER_ART.version, DOSSIER_ART));
+  rows.push("<tr><td class='mono'>note</td><td class='small'>Commercial Review (T-301) recorded findings as a task note with page anchors in this fixture run — not every work product must be an artifact version; the dossier cites it with anchors.</td><td>" + CHIP_NEUTRAL("task note") + "</td><td class='small muted'>task-301</td><td class='small muted'>—</td></tr>");
+  return "<div class='view-head'><h1>Contributions</h1><span class='vh-sub'>submitting ≠ accepting · every version immutable once submitted</span></div>" +
+    "<div class='notice'>DEMO MOCK — FICTIONAL VENDOR</div>" +
+    panel("Submitted versions and work products",
+      "<div class='tbl-wrap'><table class='tbl'><tr><th>Version</th><th>Artifact</th><th>State</th><th>Origin</th><th>Evidence anchors</th></tr>" + rows.join("") + "</table></div>",
+      { note: "a revised artifact creates a new version and keeps prior review history (doc 10 §5)" });
+}
+function contribRow(v, art) {
+  art = art || ARTIFACT;
+  const st = versionState(v);
+  const anchors = v.findings ? v.findings.filter(f => f.doc).length + " anchors (doc · page · locator)" : "composes accepted versions";
+  return "<tr><td><a href='#/contributions/" + v.id + "'><span class='badge-mono" + (st.supp ? " supp" : "") + "'>" + v.v + (st.supp ? " · superseded" : "") + "</span></a></td>" +
+    "<td class='small'>" + esc(art.name) + "<div class='mono-dim'>" + esc(v.sha) + "</div></td>" +
+    "<td>" + st.chip + "</td><td class='small'>" + esc(art.space === "space-02-dd" ? "Due Diligence · T-101" : "Decision Dossier · T-401") + "</td><td class='small'>" + anchors + "</td></tr>";
+}
+function versionState(v) {
+  if (v.id === "ver-01") {
+    if (app.step < 5) return { chip: CHIP_WAIT("draft — mutable"), supp: false, label: "draft" };
+    if (app.step < 9) return { chip: CHIP_ACTIVE("in review"), supp: false, label: "in review" };
+    return { chip: CHIP_NEUTRAL("superseded by v2"), supp: true, label: "superseded" };
+  }
+  if (v.id === "ver-02") {
+    if (app.step < 11) return { chip: CHIP_ACTIVE("in review"), supp: false, label: "in review" };
+    if (app.step < 12) return { chip: CHIP_ACTIVE("in review · check passed"), supp: false, label: "in review" };
+    return { chip: CHIP_OK("accepted — human decision"), supp: false, label: "accepted" };
+  }
+  return app.step >= 12 ? { chip: CHIP_OK("accepted — human decision"), supp: false, label: "accepted" } : { chip: CHIP_ACTIVE("in review"), supp: false };
+}
+
+function renderVersion(id) {
+  const v = verById(id);
+  if (!v) return panel("Version", emptyState("◇", "Version not available", "This artifact version does not exist at the current replay step.", "#/contributions", "Back to contributions"));
+  const art = v.id === "ver-d1" ? DOSSIER_ART : ARTIFACT;
+  const st = versionState(v);
+  const exec = v.fromExecution ? EXECUTIONS.find(e => e.id === v.fromExecution) : (v.id === "ver-d1" ? null : EXECUTIONS[0]);
+  const head = "<div class='view-head'><h1>" + esc(art.name) + " <span class='badge-mono" + (st.supp ? " supp" : "") + "'>" + v.v + " · IMMUTABLE" + (st.supp ? " · SUPERSEDED" : "") + "</span></h1><span class='vh-sub'>" + st.chip + "</span></div>";
+  const origin = "<div class='kv'><dt>Artifact</dt><dd>" + MONO(art.id) + " · " + esc(art.name) + "</dd>" +
+    "<dt>Version</dt><dd>" + MONO(v.id + " · " + v.v) + " — frozen at submit; edits create a new version</dd>" +
+    "<dt>Content hash</dt><dd>" + MONO("sha256:" + v.sha) + "</dd>" +
+    "<dt>Created / submitted</dt><dd class='mono'>" + v.created + " → " + v.submitted + "</dd>" +
+    "<dt>Submitted by</dt><dd>" + esc(v.submittedBy.name) + " (" + esc(v.submittedBy.role) + ") " + MONO(v.submittedBy.id) + "</dd>" +
+    (exec ? "<dt>Originating execution</dt><dd>" + MONO(exec.id) + " · " + esc(exec.agent.name) + " · tokens out " + exec.tokensOut + "/" + exec.maxOut + " vs mandate cap</dd>" : "") +
+    "<dt>Space / task</dt><dd>" + esc(spaceById(art.space).name) + " · " + MONO(art.task) + "</dd></div>";
+  const findings = v.findings ? "<div class='tbl-wrap'><table class='tbl'><tr><th>Criterion</th><th>Finding</th><th>Evidence anchor</th><th>Check</th></tr>" + v.findings.map(f => {
+    const stc = f.state === "supported" ? CHIP_OK("supported") : f.state === "supported-with-caveat" ? CHIP_WAIT("supported — caveat") : f.state === "missing" ? CHIP_FAIL("missing") : CHIP_WAIT("not evidenced");
+    const anchor = f.doc ? "<span class='small'>" + MONO(f.doc) + " · p." + f.page + " · " + esc(f.locator) + "</span> <button class='btn quiet small' data-action='viewpage' data-page='" + f.doc + "-" + f.page + "'>view page</button>" : "<span class='small muted'>" + esc(f.note || "—") + "</span>";
+    return "<tr><td class='mono'>" + esc(f.criterion) + "</td><td>" + stc + "</td><td>" + anchor + "</td><td class='small muted'>" + esc(f.check || "—") + "</td></tr>";
+  }).join("") + "</table></div>" : "";
+  const retention = v.findings && v.findings.find(f => f.criterion === "retention_deletion" && f.state === "supported");
+  const evidenceCard = retention ? evidenceAnchorCard(retention) : (v.id === "ver-01" ? "<div class='empty' style='padding:20px'><h3>No anchor for retention_deletion on v1</h3><p class='small muted'>That is the point of the demo: the initial packet contains no retention evidence, so v1 cannot anchor it. The gap triggers the cross-space request.</p></div>" : "");
+  const checks = VERIFICATIONS.filter(r => r.version === v.id && stepOk(r.step)).map(r => checkCard(r)).join("") || "<div class='small muted'>No deterministic checks have run on this version yet.</div>";
+  const acc = ACCEPTANCES.filter(a => a.version === v.id && stepOk(a.step));
+  const prior = (v.id === "ver-01" ? "<div class='small muted'>Prior review decisions on v1: none — superseded by v2 before any decision was recorded (doc 10 §3E: prior history preserved and visible).</div>" : "") +
+    acc.map(a => "<div class='evidence-card' style='border-color:var(--sc-ok-line)'><div class='evidence-head'><span class='badge-human'>HUMAN DECISION — " + esc(a.decision) + "</span><span class='small muted'>" + esc(a.actor.name) + " (" + esc(a.actor.role) + ") · " + a.time + " · " + MONO(a.actor.id) + "</span></div><div class='small'>" + esc(a.reason) + "</div><div class='evidence-meta' style='margin-top:6px'><span>criteria revision " + esc(a.criteriaRevision) + "</span><span>verification " + MONO(a.verification || "n/a (dossier)") + "</span><span>decision recorded against exact version " + MONO(v.id + " · " + v.sha) + "</span></div></div>").join("");
+  let decisionPanel = "";
+  if (v.id === "ver-02" && app.step === 11) {
+    decisionPanel = panel("Human decision — required to close this review",
+      "<div class='small' style='margin-bottom:10px'>Verification passed, but <b>verification is not acceptance</b> (doc 10 §5). An authorized human inspects the source page and records the decision. " + (app.actor === "agentdd" ? "<span class='flagged'>agent-dd is denied acceptance.decide by mandate — this panel is read-only for agent principals.</span>" : "") + "</div>" +
+      "<div class='btn-row'>" + actorGate("Accept v2 (human decision)", "acceptance.decide", { advance: 12, humanOnly: true, modal: true }) +
+      " <button class='btn warn small' data-action='alt-decision' data-kind='revision'>Request revision (reason required)</button>" +
+      " <button class='btn danger small' data-action='alt-decision' data-kind='reject'>Reject (reason required)</button></div>" +
+      "<div class='small muted' style='margin-top:8px'>The fixture replay follows the acceptance path; revision/reject open the same dialog with a mandatory reason field (spec'd in doc 18 §6).</div>");
+  } else if (v.id === "ver-02" && app.step < 11 && app.step >= 10) {
+    decisionPanel = panel("Next: deterministic check, then human decision", "<div class='btn-row'>" + actorGate("Run evidence-completeness check (VR-02)", "verification.run", { advance: 11 }) + " <span class='small muted'>VR-01 (anchor check) already passed on this version.</span></div>");
+  }
+  return head + "<div class='notice'>DEMO MOCK — FICTIONAL VENDOR · evidence quotes are fictional fixture text</div>" +
+    panel("Version identity &amp; origin", origin) +
+    (findings ? panel("Criterion findings with anchors", findings, { sub: "supported / missing / conflicting recorded separately" }) : "") +
+    (evidenceCard ? panel("Evidence anchor — document_quote (the only anchor type implemented in the MVP)", evidenceCard + "<div class='scope-note'><b>What this anchor proves:</b> the quoted passage occurs in the cited source at the cited position. <b>What it does not prove:</b> that the source is true, authentic, current or correctly interpreted (product-definitions §5).</div>", { right: MONO(v.sha) }) : "") +
+    panel("Deterministic checks — attached to this exact version", checks, { note: "verification results attach to the version tested; inconclusive is never combined with passed" }) +
+    panel("Review decisions (human only)", prior || "<div class='small muted'>No decisions yet on this version.</div>") +
+    decisionPanel;
+}
+function evidenceAnchorCard(f) {
+  const vr = VERIFICATIONS[0];
+  const vrOk = stepOk(vr.step);
+  return "<div class='evidence-card'><div class='evidence-head'>" + MONO("evidence_type: document_quote") + " " + CHIP_OK("anchor verified") + " <button class='btn quiet small' data-action='viewpage' data-page='doc-05-1'>view source page</button></div>" +
+    "<div class='evidence-meta'><span>document " + MONO(f.doc) + " — northstar-data-retention-addendum.pdf <span class='mock-tag'>FICTIONAL</span></span><span>page 1</span><span>locator: " + esc(f.locator) + "</span><span>criterion " + MONO(f.criterion) + " (rubric v1)</span></div>" +
+    "<blockquote class='evidence-quote'>" + esc(f.quote) + "</blockquote>" +
+    "<div class='evidence-meta'>" + (vrOk ? "<span>check " + MONO("VR-01") + " · " + CHIP_OK("PASS " + vr.finished) + "</span><span>" + esc(vr.detail) + "</span>" : "<span class='flagged'>deterministic check not yet run at this replay step</span>") + "</div></div>";
+}
+function checkCard(r) {
+  const c = r.result === "passed" ? CHIP_OK("PASS") : CHIP_FAIL("FAIL");
+  return "<div class='evidence-card'><div class='evidence-head'>" + MONO(r.id) + " <span class='small muted'>" + esc(r.check) + "</span> " + c + " <span class='small muted'>" + r.started + " → " + r.finished + "</span></div>" +
+    "<div class='small'>" + esc(r.detail) + "</div><div class='scope-note'><b>Scope.</b> " + esc(r.scope) + "</div></div>";
+}
+
+function renderTrace() {
+  if (app.step < 6) return "<div class='view-head'><h1>Coordination trace</h1><span class='vh-sub'>causal chain — one coordination journey</span></div>" + panel("Trace", emptyState("◇", "No traces yet", "A trace is one end-to-end coordination journey: request → acknowledgement → response → artifact version → verification → acceptance → dependency change. Trace TR-0042 begins when Security Review opens CRQ-0042 (step 6).", "#/space-view", "Watch Space View"));
+  const evs = EVENTS.filter(e => e.trace === "TR-0042" && stepOk(e.step));
+  const t0 = t2s(CRQ.created.time);
+  const causeTypes = ["coordination.requested", "coordination.acknowledged", "coordination.responded", "artifact.version_created", "verification.passed", "coordination.resolved", "acceptance.accepted"];
+  const rows = evs.map(e => {
+    const cause = causeTypes.includes(e.type);
+    const human = e.type === "acceptance.accepted";
+    return "<div class='t-ev" + (cause ? " cause" : "") + (human ? " human-decision" : "") + "'>" +
+      "<div class='t-head'><span class='t-type'>" + esc(e.type) + "</span>" + MONO(e.agg) + "<span class='t-time'>" + e.time + " · +" + fmtDur(t2s(e.time) - t0) + " since request</span></div>" +
+      "<div class='t-actor'>actor: " + (e.actor ? esc(e.actor.name) + " (" + esc(e.actor.role) + ")" : "system") + " · seq " + e.seq + "</div>" +
+      "<div class='t-data'>" + esc(e.data) + "</div>" +
+      (e.agg === "ver-02" || e.agg === "art-01/ver-02" ? "<div class='small' style='margin-top:4px'><a href='#/contributions/ver-02'>open exact version →</a></div>" : "") +
+      (e.agg === "crq-0042" && app.step >= 6 ? "<div class='small' style='margin-top:4px'><a href='#/inbox'>open request →</a></div>" : "") +
+      "</div>";
+  }).join("");
+  return "<div class='view-head'><h1>Trace " + MONO("TR-0042") + "</h1><span class='vh-sub'>Security &amp; Privacy Review → Due Diligence · retention_evidence journey</span></div>" +
+    "<div class='notice'>DEMO MOCK — FICTIONAL VENDOR · trace nodes link to the exact object/version/event (doc 05 §5B)</div>" +
+    panel("Request lifecycle", lifecycleTrack()) +
+    panel("Causal chain — " + evs.length + " events on this trace",
+      "<div class='trace'>" + rows + "</div>",
+      { note: "elapsed durations shown where meaningful; both event time and elapsed are displayed" });
+}
+
+function renderEvents() {
+  const evs = eventsAt();
+  if (!evs.length) return panel("Event ledger", emptyState("◇", "Ledger is empty", "The durable event ledger is the authoritative record; the UI is a projection (doc 05 §1). Events appear here the moment the goal is created.", "#/goal-new", "Create a Goal Space"));
+  return "<div class='view-head'><h1>Event Ledger</h1><span class='vh-sub'>durable catch-up cursor " + lastSeq() + "/" + EVENTS.length + " · mock replay</span></div>" +
+    "<div class='notice'>DEMO MOCK — FICTIONAL VENDOR · † document.ingested is a storyboard-proposed extension, not in the frozen doc-05 taxonomy (doc 18 §4 note)</div>" +
+    panel("Events 1–" + lastSeq(),
+      "<div class='tbl-wrap'><table class='tbl'><tr><th>seq</th><th>time</th><th>event_type</th><th>actor</th><th>aggregate</th><th>trace</th><th>data</th></tr>" +
+      evs.map(e => "<tr><td class='mono' style='color:var(--sc-cursor)'>" + e.seq + "</td><td class='mono' style='color:var(--sc-ink-3)'>" + e.time + "</td><td class='mono'" + (e.ext ? " style='color:var(--sc-mock-fg)'" : "") + ">" + esc(e.type) + "</td><td class='small'>" + (e.actor ? esc(e.actor.name) : "system") + "</td><td class='mono'>" + esc(e.agg) + "</td><td class='mono'>" + (e.trace ? esc(e.trace) : "—") + "</td><td class='small muted'>" + esc(e.data) + "</td></tr>").join("") + "</table></div>",
+      { note: "reconnect contract: on gap or invalid sequence, refetch projection + events after last applied event_seq (doc 05 §7)" });
+}
+
+function renderDossier() {
+  if (app.step < 12) {
+    const accepted = stepOk(12) ? 1 : 0;
+    return panel("Decision Dossier", emptyState("◇", "Dossier not assembled yet", "The dossier composes only from accepted artifact versions and explicit unresolved items (doc 10 §3F). At this replay step there are " + (stepOk(11) ? "0 accepted versions — v2 has passed verification but awaits the human acceptance decision." : "0 accepted versions — the retention evidence is still in coordination."), "#/contributions/ver-02", "Open the version under review"));
+  }
+  const map = criterionStates();
+  const v2 = ARTIFACT.versions[1];
+  const critRows = GOAL.criteria.map(c => {
+    const st = map[c.id];
+    const f = v2.findings.find(x => x.criterion === c.id);
+    const anchor = f && f.doc ? MONO(f.doc) + " · p." + f.page + " · " + esc(f.locator) : "—";
+    const stateTxt = c.id === "security_assurance" ? CHIP_WAIT("not evidenced — explicit gap") : st.accepted ? CHIP_OK("supported · accepted (human)") : CHIP_OK("supported");
+    return "<tr><td class='mono'>" + esc(c.id) + "</td><td class='small'>" + esc(c.title) + "</td><td>" + stateTxt + "</td><td class='small'>" + anchor + "</td><td class='small'>" + (c.id === "security_assurance" ? "carried as unresolved item — see below" : "acceptance " + MONO("acc-01") + " · S. Reyes · 14:05:12Z") + "</td></tr>";
+  }).join("");
+  return "<div class='view-head'><h1>Decision Dossier</h1><span class='vh-sub'>" + MONO("art-02/ver-d1 · sha256:1c63…4ed7") + " · composes accepted versions only</span></div>" +
+    "<div class='notice'>DEMO MOCK — FICTIONAL VENDOR — this dossier is fictional demonstration material. It is not a real vendor assessment, legal opinion or security audit (doc 06 §1).</div>" +
+    panel("Executive summary",
+      "<p class='small' style='margin:0'>The fictional evaluation of Northstar Data Systems addressed 5 mandatory criteria: 4 are supported by page-anchored evidence in the supplied packet (including retention/deletion, resolved through a real cross-space request and a human-supplied addendum); 1 (independent security assurance) is <b>not evidenced in the supplied packet</b> and is recorded as an explicit gap. Every supported finding cites document, page and quoted passage. The owner's outcome decision was recorded by a human and is conditional on assurance evidence being supplied.</p>",
+      { right: "<span class='badge-human'>HUMAN DECISION RECORDED</span>" }) +
+    panel("Criteria-by-criterion state",
+      "<div class='tbl-wrap'><table class='tbl'><tr><th>Criterion</th><th>Title</th><th>State</th><th>Evidence anchor</th><th>Decision</th></tr>" + critRows + "</table></div>",
+      { sub: "supported · missing · conflicting recorded separately — never merged into a score" }) +
+    panel("Verification results and scope",
+      checkCard(VERIFICATIONS[1]) + checkCard(VERIFICATIONS[0]),
+      { note: "both checks attach to the exact version ver-02 · sha256:7b52…d9b6" }) +
+    panel("Known conflicts and missing information",
+      "<ul class='small' style='margin:0;padding-left:18px'><li><b>security_assurance — not evidenced.</b> The packet's security summary is vendor-authored; no independent report, certificate or attestation was supplied. Recorded as a gap, not inferred either way (fixture doc 03 p.2).</li><li><b>data_residency — supported with caveat.</b> Primary processing region US-East is stated; the terms do not restrict every support operation or backup copy to that region (fixture doc 04 p.1).</li><li><b>Commercial note.</b> Availability target 99.5% monthly is a scenario target, not a verified service-level history (task T-301 note, fixture doc 04 p.1).</li></ul>") +
+    panel("Human decisions",
+      ACCEPTANCES.map(a => {
+        const v = verById(a.version);
+        return "<div class='evidence-card'><div class='evidence-head'><span class='badge-human'>HUMAN DECISION — " + esc(a.decision) + "</span><span class='small muted'>" + esc(a.actor.name) + " · " + a.time + " · " + MONO(a.actor.id) + "</span></div><div class='small'><b>On</b> " + MONO(a.version + " · " + v.sha) + " — <b>reason</b> " + esc(a.reason) + "</div></div>";
+      }).join(""),
+      { note: "acceptance is never automatic and never a blanket 'approved' stamp — each decision names its human principal" }) +
+    panel("Limitations / disclaimer",
+      "<div class='small muted'>Fictional demonstration material. Page anchors prove the quoted passage occurs in the cited fictional source at the cited position — they do not prove authenticity, currency or correct interpretation. The deterministic checks are structural. This prototype's dossier is fixture mock; the live demo's dossier is assembled from the run's real accepted versions.</div>");
+}
+
+function renderGoalNew() {
+  const crit = GOAL.criteria.map(c => "<div class='field'><label>Criterion " + MONO(c.id) + "</label><input value='" + esc(c.title) + "' readonly><div class='hint'>required evidence: " + esc(c.required) + " · mandatory: " + c.mandatory + " · stable id, rubric v1</div></div>").join("");
+  return "<div class='view-head'><h1>Goal Space setup</h1><span class='vh-sub'>title · objective · constraints · definition-of-done criteria with stable ids (doc 10 §3A)</span></div>" +
+    "<div class='notice'>DEMO MOCK — FICTIONAL VENDOR · form is prefilled with the fixture goal; in the live demo the owner types it for real</div>" +
+    panel("Create Goal Space",
+      "<div class='field'><label>Title</label><input value='" + esc(GOAL.title) + "'></div>" +
+      "<div class='field'><label>Objective — must be concrete</label><textarea rows='3'>" + esc(GOAL.objective) + "</textarea><div class='hint'>validation: objective is concrete · at least one criterion exists · each criterion has a title and a way a reviewer could inspect it</div></div>" +
+      "<div class='field'><label>Constraints</label><textarea rows='2'>" + esc(GOAL.constraints.join("\n")) + "</textarea></div>" +
+      "<div class='field'><label>Definition of done — " + GOAL.criteria.length + " criteria</label></div>" + crit +
+      "<div class='btn-row'>" + actorGate("Create & activate goal", "goal.create", { advance: 1 }) + " <span class='small muted'>POST /api/v1/goals → POST /goals/:id/activate · Idempotency-Key required (doc 03)</span></div>",
+      { note: "not a natural-language project planner — the owner creates Source Spaces manually for the demo (doc 10 §3A)" });
+}
+
+function renderStates() {
+  const surfaces = [
+    ["Goal Overview", "no goal exists yet — teaches the next action", "The overview needs a goal id; offer goal creation or goal selection.", "GET /goals/:id → 404 GOAL_NOT_FOUND"],
+    ["Space View", "goal has no spaces yet — topology shows the goal node alone", "Projection fetch failed — refetch projection, then events after last cursor (doc 05 §7).", "GET /goals/:id/space-view → 503 PROJECTION_UNAVAILABLE"],
+    ["Source Space detail", "space exists, no tasks yet — explain who creates them", "Space not visible to this principal — 404, never a 403 leak (doc 03 §5).", "GET /spaces/:id → 404 NOT_VISIBLE"],
+    ["Coordination Inbox", "no requests — explains what lands here and why", "Command failed on state conflict — show current server state, never optimistic success.", "POST …/acknowledge → 409 STATE_CONFLICT"],
+    ["Contributions", "no submitted versions yet", "Artifact read failed — retry with backoff; keep prior panel content.", "GET artifact version → 502 UPSTREAM_UNAVAILABLE"],
+    ["Version detail / evidence", "no anchor yet — shows what a complete anchor needs", "Verification run errored — result stays attached to the version, error is recoverable.", "POST verification-runs → 429 RATE_LIMIT_EXCEEDED"],
+    ["Trace view", "no trace selected — picker with explanation", "Trace reconstruction incomplete — refetch events after cursor.", "GET /traces/:id → 404 TRACE_NOT_FOUND"],
+    ["Decision Dossier", "no accepted versions — dossier cannot compose yet", "Dossier read failed — retry; never compose from unaccepted versions.", "GET dossier → 503"],
+    ["Event ledger", "ledger empty before goal creation", "Subscription dropped — reconnect via durable cursor; show catching-up state, not silence.", "GET /events?after=N → 503"],
+    ["Goal setup form", "form empty — examples for each field", "Submit rejected on validation — field-level reasons, body preserved.", "POST /goals → 422 VALIDATION_FAILED"],
+    ["Sign-in prompt", "no sessions — value already delivered read-only", "Identity provider unavailable — read-only mode continues; action queued with explanation.", "401 AUTH_REQUIRED"]
+  ];
+  const blocks = surfaces.map(s =>
+    panel(s[0] + " — three designed states",
+      "<div class='grid3'>" +
+      "<div><div class='small' style='margin-bottom:6px'><b>Loading</b> <span class='muted'>(simulated fetch)</span></div>" + loadingBlock() + "</div>" +
+      "<div><div class='small' style='margin-bottom:6px'><b>Empty — teaches</b></div>" + emptyBlock(s[1]) + "</div>" +
+      "<div><div class='small' style='margin-bottom:6px'><b>Error — recovers</b> · <span class='mono'>" + esc(s[3]) + "</span></div>" + errorBlock(s[2], s[3]) + "</div>" +
+      "</div>", { sub: s[3] })).join("");
+  return "<div class='view-head'><h1>States gallery</h1><span class='vh-sub'>every surface ships loading, empty and error states — empty states teach, error states offer recovery (doc 10 §5, doc 18 §6)</span></div>" +
+    "<div class='notice'>DEMO MOCK — these are designed states, not failures of the prototype</div>" + blocks;
+}
+function loadingBlock() { return "<div class='panel' style='margin:0'><div class='panel-body'><div class='skeleton sk-block'></div><div class='skeleton sk-line' style='width:88%'></div><div class='skeleton sk-line' style='width:70%'></div><div class='skeleton sk-line' style='width:52%'></div></div><div class='panel-note'>loading from durable projection… content is never optimistically faked</div></div>"; }
+function emptyBlock(why) { return "<div class='panel' style='margin:0'><div class='empty' style='padding:24px 12px'><div class='e-glyph'>◇</div><h3>Nothing here yet</h3><p class='small muted'>" + esc(why) + "</p><button class='btn quiet small'>What can I do next?</button></div></div>"; }
+function errorBlock(recovery, code) { return "<div class='error-box'><span class='eb-code'>" + esc(code) + "</span><div class='eb-msg'>" + esc(recovery) + "</div><div class='btn-row'><button class='btn quiet small'>Retry</button><button class='btn quiet small'>Copy request id</button></div><div class='eb-req'>request_id req-mock-0000 · stable error codes only — no stack traces, no provider errors (doc 03 §1)</div></div>"; }
+
+function emptyState(glyph, title, body, href, action) {
+  return "<div class='empty'><div class='e-glyph'>" + glyph + "</div><h3>" + esc(title) + "</h3><p>" + esc(body) + "</p>" + (href ? "<a class='btn primary small' href='" + href + "'>" + esc(action) + "</a>" : "") + "</div>";
+}
+
+function renderDesign() {
+  const sw = [
+    ["--sc-bg-0", "#0a0e14"], ["--sc-bg-1", "#0f141d"], ["--sc-bg-2", "#141b26"], ["--sc-bg-3", "#1a2331"],
+    ["--sc-ink-1", "#e8eef6"], ["--sc-ink-2", "#9fadbd"], ["--sc-ink-3", "#66758a"], ["--sc-ink-4", "#46536a"],
+    ["--sc-neutral-fg", "#aeb9c9"], ["--sc-active-fg", "#4da3ff"], ["--sc-waiting-fg", "#e0b34d"], ["--sc-failed-fg", "#ef5f66"], ["--sc-ok-fg", "#46c07d"],
+    ["--sc-id", "#6fd8cf"], ["--sc-cursor", "#b09cf0"], ["--sc-quote", "#d9e6b8"], ["sc-mock", "#e0b34d"]
+  ].map(s => "<div class='swatch'><div class='sw-color' style='background:" + s[1] + "'></div><div class='sw-name'>" + esc(s[0]) + "</div></div>").join("");
+  return "<div class='view-head'><h1>Design system</h1><span class='vh-sub'>inspectable-ledger theme · tokens in design/tokens.css (adopted 1:1 by the Next.js app)</span></div>" +
+    panel("Aesthetic thesis", "<p class='small' style='margin:0'>The product thesis is <b>inspectability</b>, so the UI is an <b>instrument, not a dashboard</b>: monospace accents for ids/hashes/versions/event seqs; a visible event trace; evidence panels showing quote + page + locator; immutable-version badges; mandate boundaries visible; metrics that always carry their denominator. No aggregate health score, no decorative network animation, no neon (doc 10 §7).</p>") +
+    panel("Color tokens", "<div class='swatches'>" + sw + "</div>", { note: "status semantics frozen in doc 10 §4 — lifecycle 'active' is never treated as healthy" }) +
+    panel("Status semantics — shape + text, never color alone",
+      "<div class='tbl-wrap'><table class='tbl'><tr><th>State</th><th>Chip</th><th>Means</th></tr>" +
+      "<tr><td>neutral</td><td>" + CHIP_NEUTRAL("draft / ready / idle") + "</td><td class='small muted'>not yet started, no risk signal</td></tr>" +
+      "<tr><td>active</td><td>" + CHIP_ACTIVE("in progress") + "</td><td class='small muted'>work underway — not a health claim</td></tr>" +
+      "<tr><td>waiting</td><td>" + CHIP_WAIT("at risk / needs input") + "</td><td class='small muted'>blocked on a person or input</td></tr>" +
+      "<tr><td>failed</td><td>" + CHIP_FAIL("rejected / blocked by failure") + "</td><td class='small muted'>explicit failure state</td></tr>" +
+      "<tr><td>ok</td><td>" + CHIP_OK("verified / accepted / resolved") + "</td><td class='small muted'>terminal success states only</td></tr></table></div>") +
+    panel("Type + id treatment",
+      "<div class='small' style='margin-bottom:6px'>Sans for prose; monospace reserved for machine identities: " + MONO("goal-7f3a91c2") + " · " + MONO("ver-02 · sha256:7b52…d9b6") + " · " + MONO("event_seq 47") + " · " + MONO("CRQ-0042") + "</div>" +
+      "<div class='small muted'>Scale: 10.5 / 11.5 / 12.5 / 14 / 16 / 19 / 24 / 30px · labels uppercase tracked 0.08em · system font stacks only (offline, no webfonts)</div>") +
+    panel("Metric anatomy (applies to every metric)",
+      "<div class='small'>1 <b>label</b> · 2 <b>value with denominator</b> (" + MONO("4/5") + " of 5 mandatory criteria) · 3 <b>sample size</b> (n=1 · individual values until n≥3) · 4 <b>definition</b> (frozen wording) · 5 <b>freshness</b> (as of " + now() + " · cursor " + lastSeq() + "). A bare number never appears without its denominator or definition (product-definitions §6).</div>",
+      { right: metricCard(metrics3().comp).replace("<div class='stat'", "<div class='stat' style='border-color:var(--sc-ok-line)'") }) +
+    panel("Watermark + mock labelling rules",
+      "<ul class='small' style='margin:0;padding-left:18px'><li>fixed diagonal overlay on every screen — cannot be dismissed, sits above modals</li><li>persistent header badge: DEMO MOCK — FICTIONAL VENDOR</li><li>per-surface notice strips + MOCK tags on fixture records and fictional documents</li><li>no real vendor names, no certification logos or claims; gaps recorded as gaps</li><li>no 'approved' badges — acceptance always names its human principal and timestamp</li></ul>") +
+    panel("Responsive behaviour",
+      "<div class='tbl-wrap'><table class='tbl'><tr><th>Breakpoint</th><th>Behaviour</th></tr>" +
+      "<tr><td class='mono'>&gt;1240px</td><td class='small'>persistent nav + workspace + event-ledger rail</td></tr>" +
+      "<tr><td class='mono'>≤1240px</td><td class='small'>ledger rail moves below workspace (collapsible)</td></tr>" +
+      "<tr><td class='mono'>≤980px</td><td class='small'>nav becomes horizontal chip row; grids stack</td></tr>" +
+      "<tr><td class='mono'>≤860px</td><td class='small'>topology switches to grouped list — graph is never the only access path (doc 10 §6)</td></tr>" +
+      "<tr><td class='mono'>≤620px</td><td class='small'>single column; inbox, task list and trace prioritized; metric cards stack</td></tr></table></div>");
+}
+
+/* ---------- modals + toast ---------------------------------------------------- */
+function modal(title, bodyHtml, footHtml) {
+  $("#modalRoot").innerHTML = "<div class='modal-back' data-action='close-modal' data-close='1'><div class='modal' role='dialog' aria-modal='true' aria-label='" + esc(title) + "'><div class='m-head'><b>" + title + "</b><span class='ph-right'><button class='btn quiet small' data-action='close-modal'>Close ✕</button></span></div><div class='m-body'>" + bodyHtml + "</div>" + (footHtml ? "<div class='m-foot'>" + footHtml + "</div>" : "") + "</div></div>";
+}
+function closeModal() { $("#modalRoot").innerHTML = ""; }
+function toast(msg) {
+  const el = document.createElement("div");
+  el.className = "toast"; el.innerHTML = msg;
+  $("#toastRoot").appendChild(el);
+  setTimeout(() => { el.style.opacity = "0"; el.style.transition = "opacity var(--sc-t-med)"; }, 3400);
+  setTimeout(() => el.remove(), 3800);
+}
+function signInModal(why) {
+  modal("Sign in — identity is required to " + esc(why.toLowerCase()),
+    "<div class='small' style='margin-bottom:12px'>You are in the <b>public read-only Space View</b>: every surface you have seen — topology, trace, health, evidence — works without an account (value before identity, doc 18 §7). Acting needs an accountable principal, because requests, uploads and acceptance decisions record <b>who</b> did them.</div>" +
+    "<div class='small muted'>Mock sign-in — pick a fixture principal:</div>" +
+    "<div class='btn-row' style='margin-top:10px'>" + ACTOR_DEFS.filter(a => a.id !== "guest").map(a => "<button class='btn quiet small' data-action='pick-actor' data-actor='" + a.id + "'>" + esc(a.name) + "</button>").join("") + "</div>",
+    null);
+}
+function acceptModal() {
+  const v = ARTIFACT.versions[1], a = actorDef();
+  modal("Human decision — accept artifact version?",
+    "<div class='kv'><dt>Artifact</dt><dd>Vendor evidence register <span class='badge-mono'>v2 · IMMUTABLE · sha256:7b52…d9b6</span></dd>" +
+    "<dt>Criteria revision</dt><dd class='mono'>v1 (5 mandatory criteria)</dd>" +
+    "<dt>Verification</dt><dd>" + MONO("VR-02") + " PASS — 4/5 criteria mapped · 1 explicit gap recorded (security_assurance)</dd>" +
+    "<dt>Reviewer</dt><dd>" + esc(a.name) + " — human principal " + MONO(a.principal) + "</dd></div>" +
+    "<div class='field' style='margin-top:12px'><label>Reason (recorded with the decision)</label><textarea rows='2'>Required source reference checked against the actual addendum page; quote matches; criterion retention_deletion satisfied by this version.</textarea></div>" +
+    "<div class='small muted'>Verification is not acceptance. Acceptance records a named human principal and attaches to this exact version. No blanket 'approved' state is ever derived automatically.</div>",
+    "<button class='btn primary small' data-action='do-accept'>Accept — record human decision</button>" +
+    "<button class='btn warn small' data-action='alt-decision' data-kind='revision'>Request revision…</button>" +
+    "<button class='btn danger small' data-action='alt-decision' data-kind='reject'>Reject…</button>");
+}
+function pageModal(pageId) {
+  const txt = DOC_PAGES[pageId] || "Page extract not embedded for this fixture page.";
+  const highlighted = txt.replace(/(Within thirty \(30\) calendar days[^.]*\.|no later than seventy-two \(72\) hours[^.]*\.|No independent SOC 2 report[^.]*\.)/g, "<mark>$1</mark>");
+  modal("Document viewer — " + esc(pageId.replace(/-(\d)$/, " · page $1")),
+    "<div class='notice' style='margin-bottom:10px'>FICTIONAL DEMONSTRATION MATERIAL — NOT A REAL VENDOR DOCUMENT</div><div class='doc-page'>" + highlighted + "</div><div class='small muted' style='margin-top:8px'>Mock page extract from demo-fixtures/*.md. In the live app this is the stored extracted page text for the cited document and page; the deterministic check quotes it exactly.</div>",
+    null);
+}
+
+/* ---------- topology edges (SVG, inline only) ---------------------------------- */
+function drawTopoEdges() {
+  const svg = $("#topoSvg");
+  if (!svg) return;
+  const wrap = svg.parentElement;
+  if (!wrap.offsetParent || getComputedStyle($(".topo-row")).display === "none") return;
+  const rect = n => { const r = n.getBoundingClientRect(), w = wrap.getBoundingClientRect(); return { x: r.left - w.left + r.width / 2, y: r.top - w.top + r.height / 2 }; };
+  const goal = rect($("#node-goal"));
+  const crq = crqAt();
+  let paths = "";
+  SPACES.forEach(sp => {
+    const n = $("#node-" + sp.id); if (!n) return;
+    const c = rect(n);
+    paths += "<line x1='" + goal.x + "' y1='" + (goal.y + 26) + "' x2='" + c.x + "' y2='" + (c.y - 34) + "' stroke='var(--sc-edge-mandate)' stroke-width='1.5' stroke-dasharray='1 0'/>";
+  });
+  const sec = $("#node-space-03-sec"), dd = $("#node-space-02-dd");
+  if (sec && dd && crq.present) {
+    // adjacent nodes: straight horizontal arrow at node mid-height (never crosses the CRQ strip)
+    const a = rect(sec), b = rect(dd);
+    const color = app.step >= 10 ? "var(--sc-edge-request-ok)" : "var(--sc-edge-request)";
+    paths += "<line x1='" + (a.x - 34) + "' y1='" + a.y + "' x2='" + (b.x + 36) + "' y2='" + b.y + "' stroke='" + color + "' stroke-width='2' marker-end='url(#arrow)' stroke-dasharray='" + (app.step >= 10 ? "0" : "5 4") + "'/>";
+  }
+  svg.setAttribute("viewBox", "0 0 " + wrap.scrollWidth + " " + wrap.scrollHeight);
+  svg.innerHTML = "<defs><marker id='arrow' markerWidth='8' markerHeight='8' refX='6' refY='3' orient='auto'><path d='M0,0 L6,3 L0,6 z' fill='" + (app.step >= 10 ? "var(--sc-edge-request-ok)" : "var(--sc-edge-request)") + "'/></marker></defs>" + paths;
+}
+
+/* ---------- router + actions ----------------------------------------------------- */
+function parseHash() {
+  const raw = (location.hash || "#/space-view").replace(/^#\/?/, "");
+  const [pathPart, queryPart] = raw.split("?");
+  const segs = pathPart.split("/").filter(Boolean);
+  const query = {};
+  (queryPart || "").split("&").forEach(kv => { const [k, v] = kv.split("="); if (k) query[k] = v; });
+  const name = segs[0] || "space-view";
+  if (!ROUTES.includes(name)) return { name: "space-view", params: [], query };
+  return { name, params: segs.slice(1), query };
+}
+function currentViewFn() {
+  const r = app.route;
+  switch (r.name) {
+    case "overview": return renderOverview();
+    case "space-view": return renderSpaceView();
+    case "spaces": return renderSpaces();
+    case "space": return renderSpaceDetail(r.params[0] || "space-02-dd");
+    case "inbox": return renderInbox();
+    case "contributions": return (r.params[0] && String(r.params[0]).indexOf("ver-") === 0) ? renderVersion(r.params[0]) : renderContributions();
+    case "version": return renderVersion(r.params[0] || "ver-02");
+    case "trace": return renderTrace();
+    case "events": return renderEvents();
+    case "dossier": return renderDossier();
+    case "goal-new": return renderGoalNew();
+    case "states": return renderStates();
+    case "design": return renderDesign();
+    default: return renderSpaceView();
+  }
+}
+function renderView(simulateLoad) {
+  const host = $("#viewHost");
+  if (simulateLoad) {
+    host.innerHTML = "<div class='small muted' style='margin-bottom:10px'>loading view from durable projection… <span class='mock-tag'>simulated fetch — static prototype</span></div><div class='skeleton sk-block'></div><div class='skeleton sk-block'></div><div class='skeleton sk-block' style='height:120px'></div>";
+    setTimeout(() => { host.innerHTML = currentViewFn(); drawTopoEdges(); }, 230);
+  } else {
+    host.innerHTML = currentViewFn();
+    drawTopoEdges();
+  }
+}
+function refreshAll(flashing) {
+  renderHeader(); renderControl(); renderNav(); renderLedger(flashing); renderView(false);
+}
+function setStep(n, opts) {
+  opts = opts || {};
+  const prevSeq = lastSeq();
+  n = Math.max(0, Math.min(12, n));
+  if (n === app.step && !opts.force) { return; }
+  app.step = n;
+  if (opts.route) { location.hash = opts.route; }
+  refreshAll(prevSeq);
+  if (n > 0) {
+    const st = STEPS[n];
+    toast("<b>Step " + n + "/12 — " + esc(st.title) + "</b><br><span class='mono-dim'>fixture events up to seq " + lastSeq() + " replayed (mock)</span>");
+  }
+}
+
+document.addEventListener("click", (ev) => {
+  const el = ev.target.closest("[data-action]");
+  if (!el) {
+    if (ev.target.classList && ev.target.classList.contains("modal-back")) closeModal();
+    return;
+  }
+  const act = el.dataset.action;
+  if (act === "close-modal" && el.dataset.close && !el.classList.contains("modal")) { closeModal(); return; }
+  switch (act) {
+    case "goto-step": setStep(+el.dataset.n, { force: true }); break;
+    case "advance": {
+      const to = +el.dataset.to;
+      if (el.dataset.modal === "accept") { acceptModal(); break; }
+      setStep(to, { force: true });
+      break;
+    }
+    case "do-accept": {
+      closeModal();
+      setStep(12, { force: true });
+      toast("<b>acceptance.accepted recorded — HUMAN decision</b><br>" + esc(actorDef().name) + " · 14:05:12Z · on ver-02 · sha256:7b52…d9b6 <span class='mock-tag'>MOCK</span>");
+      location.hash = "#/contributions/ver-02";
+      break;
+    }
+    case "alt-decision": {
+      closeModal();
+      toast("<b>" + (el.dataset.kind === "revision" ? "Request revision" : "Reject") + " flow</b><br>Same dialog with a <b>required reason</b> field; the decision attaches to the exact version and keeps prior review history (doc 10 §3E). This fixture replay follows the acceptance path. <span class='mock-tag'>MOCK</span>");
+      break;
+    }
+    case "signin": signInModal(el.dataset.why || "act on this Goal Space"); break;
+    case "pick-actor": {
+      app.actor = el.dataset.actor; closeModal(); refreshAll();
+      toast("Signed in as <b>" + esc(actorDef().name) + "</b> <span class='mock-tag'>MOCK session</span>");
+      break;
+    }
+    case "signout": app.actor = "guest"; refreshAll(); toast("Signed out — public read-only Space View continues to work without identity."); break;
+    case "tab": app.tab = el.dataset.tab; renderView(false); renderControl(); break;
+    case "viewpage": pageModal(el.dataset.page); break;
+    case "reconnect": {
+      const sync = $("#ledgerSync");
+      if (sync) { sync.classList.add("catching"); sync.innerHTML = "<span>connection dropped — replaying persisted events after cursor " + lastSeq() + "…</span>"; }
+      setTimeout(() => {
+        renderLedger();
+        toast("Reconnected: replayed <b>0 missed events</b> after cursor " + lastSeq() + " — durable cursor contract honored (doc 05 §7) <span class='mock-tag'>MOCK</span>");
+      }, 900);
+      break;
+    }
+    case "close-modal": closeModal(); break;
+  }
+});
+$("#actorSelect").addEventListener("change", (ev) => {
+  app.actor = ev.target.value;
+  refreshAll();
+  toast(app.actor === "guest" ? "Viewing as Guest — public read-only (value before identity)." : "Viewing as <b>" + esc(actorDef().name) + "</b> — only authorized actions are shown (doc 10 §8).");
+});
+window.addEventListener("hashchange", () => {
+  const prev = app.route.name;
+  app.route = parseHash();
+  if (app.route.query.step != null) { const n = +app.route.query.step; if (n !== app.step) { app.step = Math.max(0, Math.min(12, n)); refreshAll(); return; } }
+  renderNav(); renderControl(); renderView(prev !== app.route.name);
+});
+window.addEventListener("resize", () => drawTopoEdges());
+
+/* init */
+app.route = parseHash();
+if (app.route.query.step != null) app.step = Math.max(0, Math.min(12, +app.route.query.step));
+refreshAll();
+renderView(true);
+</script>
+</body>
+</html>

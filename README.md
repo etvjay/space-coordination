@@ -49,6 +49,89 @@ and human acceptance, on a fictional vendor-evaluation workflow.
 - `docs/implementation/` — engineering handoff (16 docs), OpenAPI contract, DB migration draft,
   and the evidence-verified addendum (live API smoke tests, stack decision).
 - `demo-fixtures/` — fictional vendor documents for the demonstration. All vendor content is fictional.
+  `demo-fixtures/pdf/` holds the generated PDFs plus `manifest.json` (page counts, sha256).
+- `app/` — Next.js 15 App Router: landing page, Goal / Space View / Events shell, `/api/v1` routes.
+- `lib/` — config (mock/live mode), auth stub, zod schemas, API handlers, store seam.
+- `supabase/migrations/` — SQL migrations (`001_initial_schema.sql`, RLS enabled, no client policies).
+- `scripts/` — `build_fixtures.py` (Markdown → PDF) and `verify_fixtures.mjs` (unpdf page checks).
+
+## Quickstart
+
+Requires Node 22+ (built on Node 26) and npm. Python 3.10+ with `reportlab` is needed only to
+regenerate the fixture PDFs (`pypdf` optional for the build-time check; `unpdf` ships as an npm
+dependency and powers `verify:fixtures`).
+
+```bash
+git clone https://github.com/etvjay/space-coordination.git
+cd space-coordination
+npm install
+npm run dev            # http://localhost:3000
+```
+
+### MOCK mode — zero env vars, works immediately
+
+With **no** environment variables the app starts in **MOCK MODE** and every page shows the banner
+`MOCK MODE — no live backend configured`. Nothing talks to Supabase, Fireworks or QStash. The
+`/api/v1` routes run against an in-memory store: every record carries `simulated: true`, Space
+View metrics report `state: "no_data"` with `value_seconds: null` (no invented numbers), and the
+state is lost when the dev server restarts. `GET /api/health` returns `"mode": "mock"`.
+
+```bash
+npm test                 # vitest: validators, config, API handlers, mock store, checks, runtime
+npm run typecheck        # tsc --noEmit
+npm run build            # next build
+npm run fixtures         # regenerate demo-fixtures/pdf/*.pdf from demo-fixtures/*.md (needs reportlab)
+npm run verify:fixtures  # extract the PDFs with unpdf and assert 1-based page anchors
+```
+
+### Full mode — Supabase env vars (names exact)
+
+Full mode is selected only when **all four** required variables are present:
+
+| Variable | Required | Notes |
+|---|---|---|
+| `NEXT_PUBLIC_SUPABASE_URL` | yes | Supabase project URL |
+| `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | public anon key |
+| `SUPABASE_SERVICE_ROLE_KEY` | yes | server-only, never bundled to the browser |
+| `FIREWORKS_API_KEY` | yes | server-only application runtime inference key |
+| `FIREWORKS_MODEL` | no — default `auto` | Nexus router model |
+| `NEXT_PUBLIC_APP_URL` | no — default `http://localhost:3000` | |
+| `FIREWORKS_BASE_URL` | no — default `https://api.fireworks.ai/inference/v1` | |
+| `QSTASH_TOKEN` | no | queued worker delivery, once the queue is adopted |
+| `SPACECOORD_MODE` | no | `mock` forces mock mode even with credentials present |
+
+Copy `.env.example` to `.env.local` and fill it in. **Honest status of full mode in this
+scaffold:** the Supabase-backed store, session verification and the Fireworks worker are not
+wired yet. With full env present the app leaves mock mode, `/api/health` reports `"mode": "live"`,
+the banner changes to `LIVE ENV DETECTED — Supabase-backed store not wired in this scaffold`,
+protected routes answer `401 UNAUTHENTICATED` (auth stub in `lib/auth.ts`) and data routes answer
+`503 BACKEND_NOT_CONFIGURED` (`lib/store/live-store.ts`). No request silently falls back to mock
+data once credentials exist.
+
+### Database
+
+`supabase/migrations/001_initial_schema.sql` creates 21 tables with RLS enabled on every table
+and **no** client policies: all protected reads and writes are expected to pass through
+authenticated server routes that check tenant, membership, mandate and state transitions. Apply
+it with the Supabase CLI (`supabase db push`) or `psql -f`. Deltas from the reference draft in
+`docs/implementation/db/` are listed in the migration header.
+
+### API surface (mirrors `docs/implementation/openapi.yaml`)
+
+| Route | Handler |
+|---|---|
+| `POST /api/v1/goals` | create Goal Space (`Idempotency-Key` required) |
+| `GET /api/v1/goals/{goalId}` | read Goal Space |
+| `POST /api/v1/goals/{goalId}/source-spaces` | create Source Space |
+| `POST /api/v1/coordination-requests` | open a cross-space request |
+| `GET /api/v1/goals/{goalId}/events?after=&limit=` | durable event catch-up |
+| `GET /api/v1/goals/{goalId}/space-view` | Space View projection |
+| `GET /api/health` | process/build status and current mode (no secrets) |
+
+Mutating commands require `Idempotency-Key` (8–128 visible ASCII characters); the same key with
+the same body replays the stored response (`idempotent-replayed: true`), a different body
+answers `409 IDEMPOTENCY_KEY_REUSED`. Request bodies are strict: unknown fields are rejected with
+`422 VALIDATION_FAILED`. Malformed JSON is `400`, schema/domain validation is `422`.
 
 ## Honest limits (pre-build)
 

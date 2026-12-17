@@ -1,0 +1,68 @@
+{
+  "generated_by": "scripts/build_fixtures.py",
+  "notice": "FICTIONAL DEMONSTRATION MATERIAL \u2014 NOT A REAL VENDOR DOCUMENT",
+  "fictional": true,
+  "page_anchoring": "1-based physical page index; one '## PAGE N' section == one PDF page",
+  "documents": [
+    {
+      "document_id": "NS-FICT-001",
+      "title": "Northstar Data Systems \u2014 Company and Service Overview",
+      "pdf": "demo-fixtures/pdf/northstar-company-overview.pdf",
+      "source_markdown": "demo-fixtures/01-company-overview.md",
+      "pages": 2,
+      "byte_size": 3551,
+      "sha256": "242b64d9b166abecb05562517a352e9266144397440be73b161ac3fd27c14e6c",
+      "fictional": true,
+      "withheld_until_requested": false,
+      "notice": "FICTIONAL DEMONSTRATION MATERIAL \u2014 NOT A REAL VENDOR DOCUMENT"
+    },
+    {
+      "document_id": "NS-FICT-002",
+      "title": "Northstar Data Systems \u2014 Subprocessor Register",
+      "pdf": "demo-fixtures/pdf/northstar-subprocessor-register.pdf",
+      "source_markdown": "demo-fixtures/02-subprocessor-register.md",
+      "pages": 2,
+      "byte_size": 3677,
+      "sha256": "914239e37eb71ac660eeb51dd5642d7f596226bf765903e2bb4dc9a97c62236f",
+      "fictional": true,
+      "withheld_until_requested": false,
+      "notice": "FICTIONAL DEMONSTRATION MATERIAL \u2014 NOT A REAL VENDOR DOCUMENT"
+    },
+    {
+      "document_id": "NS-FICT-003",
+      "title": "Northstar Data Systems \u2014 Security Information Summary",
+      "pdf": "demo-fixtures/pdf/northstar-security-summary.pdf",
+      "source_markdown": "demo-fixtures/03-security-summary.md",
+      "pages": 2,
+      "byte_size": 3515,
+      "sha256": "2adb8e6a4b78b668c9df7c1c86a0b96f4c5f95d40e442474d92662c72289c517",
+      "fictional": true,
+      "withheld_until_requested": false,
+      "notice": "FICTIONAL DEMONSTRATION MATERIAL \u2014 NOT A REAL VENDOR DOCUMENT"
+    },
+    {
+      "document_id": "NS-FICT-004",
+      "title": "Northstar Data Systems \u2014 Service Terms Extract",
+      "pdf": "demo-fixtures/pdf/northstar-service-terms.pdf",
+      "source_markdown": "demo-fixtures/04-service-terms.md",
+      "pages": 3,
+      "byte_size": 4492,
+      "sha256": "5e02f5582e6308674d7cded2ffb7f7e8685bc8cb67cca74935dac47ff7e6aff4",
+      "fictional": true,
+      "withheld_until_requested": false,
+      "notice": "FICTIONAL DEMONSTRATION MATERIAL \u2014 NOT A REAL VENDOR DOCUMENT"
+    },
+    {
+      "document_id": "NS-FICT-005",
+      "title": "Northstar Data Systems \u2014 Data Retention and Deletion Addendum",
+      "pdf": "demo-fixtures/pdf/northstar-data-retention-addendum.pdf",
+      "source_markdown": "demo-fixtures/05-data-retention-addendum-withheld.md",
+      "pages": 2,
+      "byte_size": 3666,
+      "sha256": "4cb9fb7bf663bd624632ec044df3e43c761f8fa5fe956fff153d1c368724afcc",
+      "fictional": true,
+      "withheld_until_requested": true,
+      "notice": "FICTIONAL DEMONSTRATION MATERIAL \u2014 NOT A REAL VENDOR DOCUMENT"
+    }
+  ]
+}
