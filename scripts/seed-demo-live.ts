@@ -1,0 +1,260 @@
+#!/usr/bin/env node
+/**
+ * Seed the LIVE demo world into Postgres + Supabase Storage.
+ *
+ * Fictional scenario: "Evaluate Northstar Data Systems" (see demo-fixtures/).
+ * Everything here is FICTIONAL demonstration material, clearly labelled as such in the
+ * fixtures and in the seeded goal's constraints.
+ *
+ * Idempotent: fixed organization/principal ids (ON CONFLICT DO NOTHING), deterministic
+ * idempotency keys per step (replays return the original stored response), documents
+ * deduped per goal + content sha256, extraction idempotent per document.
+ *
+ * Usage (env must provide DATABASE_URL, NEXT_PUBLIC_SUPABASE_URL,
+ * SUPABASE_SERVICE_ROLE_KEY, SUPABASE_STORAGE_BUCKET):
+ *   npx vite-node scripts/seed-demo-live.ts
+ */
+
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync, readdirSync } from "node:fs";
+import { join } from "node:path";
+import { liveStore } from "../lib/store/live-store";
+import { closePgDbPools, getPgDbClientFromEnv } from "../lib/db/client";
+import { ingestDocument } from "../lib/ingest/pipeline";
+import { buildDocumentStorageKey } from "../lib/storage/keys";
+import { createSupabaseStorage } from "../lib/storage";
+import type { CommandContext } from "../lib/store/types";
+
+const ORG_ID = "10000000-0000-4000-8000-000000000001";
+const OWNER_ID = "10000000-0000-4000-8000-000000000011";
+const AGENT_ID = "10000000-0000-4000-8000-000000000012";
+
+function ctx(key: string): CommandContext {
+  return {
+    principalId: OWNER_ID,
+    organizationId: ORG_ID,
+    simulated: false,
+    idempotencyKey: key,
+    traceId: randomUUID(),
+  };
+}
+
+async function main(): Promise<void> {
+  const env = process.env;
+  const dbRes = getPgDbClientFromEnv(env);
+  if (!dbRes.client) throw new Error("DATABASE_URL is required");
+  const db = dbRes.client;
+
+  const supabaseUrl = env.NEXT_PUBLIC_SUPABASE_URL?.trim();
+  const serviceKey = env.SUPABASE_SERVICE_ROLE_KEY?.trim();
+  const bucket = env.SUPABASE_STORAGE_BUCKET?.trim() || "documents";
+  if (!supabaseUrl || !serviceKey) {
+    throw new Error("NEXT_PUBLIC_SUPABASE_URL and SUPABASE_SERVICE_ROLE_KEY are required");
+  }
+  const storage = createSupabaseStorage({ url: supabaseUrl, serviceKey, bucket });
+
+  // 1. Organization + principals (fixed ids; safe to re-run).
+  await db.query(
+    "insert into organizations (id, name, slug) values ($1, $2, $3) on conflict (id) do nothing",
+    [ORG_ID, "SpaceCoord Demo Org", "spacecoord-demo"],
+  );
+  await db.query(
+    `insert into principals (id, organization_id, principal_type, display_name, auth_user_id)
+     values ($1, $2, 'human', $3, $4) on conflict (id) do nothing`,
+    [OWNER_ID, ORG_ID, "Demo Owner", "10000000-0000-4000-8000-000000000099"],
+  );
+  await db.query(
+    `insert into principals (id, organization_id, principal_type, display_name)
+     values ($1, $2, 'agent', $3) on conflict (id) do nothing`,
+    [AGENT_ID, ORG_ID, "Due Diligence Agent"],
+  );
+
+  // 2. Goal Space.
+  const goalResult = await liveStore.createGoal(
+    {
+      title: "Evaluate Northstar Data Systems",
+      objective:
+        "Prepare an evidence-backed vendor assessment for the stated business use, using only the supplied fictional vendor packet.",
+      constraints: [
+        "Fictional demonstration material: Northstar Data Systems is not a real vendor.",
+        "Use only the supplied fictional vendor packet.",
+      ],
+      definition_of_done: [
+        { id: "retention_deletion", title: "Data retention and deletion", mandatory: true },
+        { id: "subprocessors", title: "Subprocessor disclosure", mandatory: true },
+        { id: "incident_notice", title: "Incident notification terms", mandatory: true },
+      ],
+    },
+    ctx("seed-live:goal:v1"),
+  );
+  const goalId = goalResult.data.id;
+
+  // 3. Source Spaces: one parent space and three child review spaces.
+  const due = (
+    await liveStore.createSourceSpace(
+      goalId,
+      {
+        name: "Due Diligence",
+        purpose: "Extract vendor facts and source evidence from the supplied packet.",
+        responsibility_statement: "Identify supported, missing and conflicting evidence.",
+      },
+      ctx("seed-live:space:due-diligence:v1"),
+    )
+  ).data;
+
+  const security = (
+    await liveStore.createSourceSpace(
+      goalId,
+      {
+        name: "Security and Privacy Review",
+        purpose: "Review the vendor packet for security, privacy and operational risks.",
+        responsibility_statement: "Raise explicit requests for missing evidence.",
+        parent_space_id: due.id,
+      },
+      ctx("seed-live:space:security-privacy:v1"),
+    )
+  ).data;
+
+  const subprocessors = (
+    await liveStore.createSourceSpace(
+      goalId,
+      {
+        name: "Subprocessor Audit",
+        purpose: "Enumerate subprocessors and processing locations from the register.",
+        responsibility_statement: "Flag every subprocessor not covered by the terms.",
+        parent_space_id: due.id,
+      },
+      ctx("seed-live:space:subprocessor-audit:v1"),
+    )
+  ).data;
+
+  const dossier = (
+    await liveStore.createSourceSpace(
+      goalId,
+      {
+        name: "Decision Dossier",
+        purpose: "Assemble the decision dossier from verified evidence only.",
+        responsibility_statement: "Accept nothing without a source-anchored trace.",
+        parent_space_id: due.id,
+      },
+      ctx("seed-live:space:decision-dossier:v1"),
+    )
+  ).data;
+
+  // 4. Coordination requests (cross-space, requester != target).
+  const requests = [
+    {
+      key: "seed-live:req:incident-notice:v1",
+      input: {
+        goal_id: goalId,
+        requester_space_id: dossier.id,
+        target_space_id: security.id,
+        type: "input_required" as const,
+        title: "Incident notification terms: confirm the notice window",
+        description:
+          "Confirm from the vendor packet whether incident notice is within 72 hours and cite the exact page.",
+        required_output: { criterion: "incident_notice", format: "evidence quote" },
+        linked_objects: { criterion_id: "incident_notice" },
+      },
+    },
+    {
+      key: "seed-live:req:subprocessor-register:v1",
+      input: {
+        goal_id: goalId,
+        requester_space_id: dossier.id,
+        target_space_id: subprocessors.id,
+        type: "artifact_request" as const,
+        title: "Subprocessor register: locations per subprocessor",
+        description: "Enumerate each subprocessor with its processing location from the register.",
+        required_output: { criterion: "subprocessors", format: "artifact extract" },
+        linked_objects: { criterion_id: "subprocessors" },
+      },
+    },
+    {
+      key: "seed-live:req:retention-scope:v1",
+      input: {
+        goal_id: goalId,
+        requester_space_id: security.id,
+        target_space_id: due.id,
+        type: "clarification" as const,
+        title: "Retention scope: backups vs production systems",
+        description:
+          "Clarify whether the deletion addendum covers backup copies or only active production systems.",
+        required_output: { criterion: "retention_deletion", format: "clarification note" },
+        linked_objects: { criterion_id: "retention_deletion" },
+      },
+    },
+  ];
+  const requestIds: string[] = [];
+  for (const r of requests) {
+    const res = await liveStore.createCoordinationRequest(r.input, ctx(r.key));
+    requestIds.push(res.data.id);
+  }
+
+  // 5. Documents: upload the five fictional PDFs into Supabase Storage, create the rows,
+  //    then run the real extraction pipeline (unpdf) so pages exist for evidence checks.
+  const pdfDir = join(process.cwd(), "demo-fixtures", "pdf");
+  const pdfFiles = readdirSync(pdfDir)
+    .filter((f) => f.toLowerCase().endsWith(".pdf"))
+    .sort();
+  const docs: Array<Record<string, unknown>> = [];
+  for (const file of pdfFiles) {
+    const bytes = readFileSync(join(pdfDir, file));
+    const sha256 = createHash("sha256").update(bytes).digest("hex");
+    const storageKey = buildDocumentStorageKey("supabase", {
+      organizationId: ORG_ID,
+      goalId,
+      sha256,
+      bucket,
+    });
+    await storage.put(storageKey, new Uint8Array(bytes), "application/pdf");
+    const docResult = await liveStore.createDocument(
+      goalId,
+      {
+        source_space_id: due.id,
+        original_filename: file,
+        content_type: "application/pdf",
+        byte_size: bytes.length,
+        storage_key: storageKey,
+        content_sha256: sha256,
+      },
+      ctx(`seed-live:doc:${sha256}`),
+    );
+    const outcome = await ingestDocument({ store: liveStore, storage }, docResult.data.id);
+    docs.push({
+      id: docResult.data.id,
+      file,
+      extraction: outcome.status,
+      pages: outcome.status === "completed" ? outcome.page_count : 0,
+    });
+  }
+
+  // 6. Summary (ids and counts only — no secrets).
+  const view = await liveStore.getSpaceView(goalId);
+  console.log(
+    JSON.stringify(
+      {
+        goal_id: goalId,
+        spaces: [due, security, subprocessors, dossier].map((s) => ({ id: s.id, name: s.name })),
+        requests: requestIds,
+        documents: docs,
+        event_cursor: view?.event_cursor ?? null,
+        public_view_path: `/view/${goalId}`,
+      },
+      null,
+      2,
+    ),
+  );
+
+  await closePgDbPools();
+}
+
+main().catch(async (error) => {
+  console.error(error);
+  try {
+    await closePgDbPools();
+  } catch {
+    // ignore
+  }
+  process.exit(1);
+});

@@ -8,10 +8,15 @@ evidence and acceptance inspectable against a shared outcome.
 > Nothing on this repository is a finished capability until `docs/implementation/release-evidence.md`
 > says so. Capabilities not demonstrated by a working run are labelled planned, mocked or unavailable.
 
-> **Live: <https://space-coordination-jaydearcadians-projects.vercel.app>** — deployed from the
-> verified Phase-1 commit; currently in **MOCK MODE** (in-memory store, banner on every page,
-> `GET /api/health` reports `"mode":"mock"`). No live backend is wired yet; the Supabase + Fireworks
-> wiring lands with Phase 2 and will be disclosed here when it goes live.
+> **Live: <https://space-coordination-chi.vercel.app>** — **LIVE mode** since 2026-12-17
+> (`GET /api/health` → `"mode":"live"`): Supabase Postgres (21 tables, RLS on all), private
+> Storage bucket, PDF extraction, Fireworks Nexus Auto (`model: "auto"`).
+> Seeded demo world (fictional "Evaluate Northstar Data Systems"):
+> **<https://space-coordination-chi.vercel.app/view/cd3f029c-4824-4b08-a546-de34de4fa2a4>** —
+> public guest Space View, read-only, no login.
+> Mutating routes answer 401 until real session auth lands (the auth stub denies by default in
+> live mode; mock mode simulates an owner so the full flow can be exercised locally).
+> Re-seed anytime with `scripts/seed-demo-live.ts` (idempotent).
 
 
 ## The problem
