@@ -61,6 +61,14 @@ into one command via `resolve: true`:
 | `POST /api/v1/coordination-requests/:id/respond` | Respond with note/artifact; `resolve: true` confirms resolution |
 | `POST /api/v1/coordination-requests/:id/decline` | Decline with reason (new row; terminal state `declined`) |
 | `POST /api/v1/artifact-versions/:versionId/submit` | Submit exact version |
+| `POST /api/v1/tasks/:taskId/transition` | Task state machine (doc 02 §6; edges only, guards `TASK_STILL_BLOCKED` on blocked→ready with pending required dependency and `TASK_NOT_COMPLETABLE` on submitted→completed without an accepted version) |
+| `POST /api/v1/goals/:goalId/dossier` | Assemble decision dossier (`dossier.assemble`; accepted versions only, doc 10 §3F) |
+| `GET /api/v1/goals/:goalId/dossier` | Read assembled dossier (public read; `404 DOSSIER_NOT_FOUND` until one exists) |
+
+**Sessions (2026-12-18).** Live mode verifies Supabase Auth access tokens (JWT Bearer →
+`/auth/v1/user` → `principals.auth_user_id` → active human; capabilities from active membership
+roles). The opt-in shared demo credential remains for the buildathon demo. Agent principals use
+scoped execution credentials, not human sessions (§2).
 
 Do not implement all routes before proving the vertical slice. Combine or defer routes where the existing framework uses another clean pattern, but preserve semantics.
 

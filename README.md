@@ -14,8 +14,10 @@ evidence and acceptance inspectable against a shared outcome.
 > Seeded demo world (fictional "Evaluate Northstar Data Systems"):
 > **<https://space-coordination-chi.vercel.app/view/cd3f029c-4824-4b08-a546-de34de4fa2a4>** —
 > public guest Space View, read-only, no login.
-> Mutating routes answer 401 until real session auth lands (the auth stub denies by default in
-> live mode; mock mode simulates an owner so the full flow can be exercised locally).
+> Mutating routes require a session: a real Supabase Auth access token (JWT verified against
+> Supabase Auth and mapped through `principals.auth_user_id` to an active human with membership
+> roles → capabilities), or the opt-in shared demo credential for the buildathon demo. Mock mode
+> simulates an owner so the full flow can be exercised locally.
 > Re-seed anytime with `scripts/seed-demo-live.ts` (idempotent).
 
 
@@ -62,7 +64,7 @@ and human acceptance, on a fictional vendor-evaluation workflow.
 - `demo-fixtures/` — fictional vendor documents for the demonstration. All vendor content is fictional.
   `demo-fixtures/pdf/` holds the generated PDFs plus `manifest.json` (page counts, sha256).
 - `app/` — Next.js 15 App Router: landing page, Goal / Space View / Events shell, `/api/v1` routes.
-- `lib/` — config (mock/live mode), auth stub, zod schemas, API handlers, store seam.
+- `lib/` — config (mock/live mode), auth (Supabase session verification + demo credential), zod schemas, API handlers, store seam.
 - `supabase/migrations/` — SQL migrations (`001_initial_schema.sql`, RLS enabled, no client policies).
 - `scripts/` — `build_fixtures.py` (Markdown → PDF) and `verify_fixtures.mjs` (unpdf page checks).
 
@@ -111,13 +113,13 @@ Full mode is selected only when **all four** required variables are present:
 | `QSTASH_TOKEN` | no | queued worker delivery, once the queue is adopted |
 | `SPACECOORD_MODE` | no | `mock` forces mock mode even with credentials present |
 
-Copy `.env.example` to `.env.local` and fill it in. **Honest status of full mode in this
-scaffold:** the Supabase-backed store, session verification and the Fireworks worker are not
-wired yet. With full env present the app leaves mock mode, `/api/health` reports `"mode": "live"`,
-the banner changes to `LIVE ENV DETECTED — Supabase-backed store not wired in this scaffold`,
-protected routes answer `401 UNAUTHENTICATED` (auth stub in `lib/auth.ts`) and data routes answer
-`503 BACKEND_NOT_CONFIGURED` (`lib/store/live-store.ts`). No request silently falls back to mock
-data once credentials exist.
+Copy `.env.example` to `.env.local` and fill it in. **Status of full mode:** the Supabase-backed
+store, session verification and the Fireworks worker are wired. With full env present the app
+leaves mock mode and `/api/health` reports `"mode": "live"`. Protected routes answer
+`401 UNAUTHENTICATED` without a valid session (a verified Supabase Auth JWT mapped to an active
+human principal, or the opt-in demo credential); data routes answer `503 BACKEND_NOT_CONFIGURED`
+only when the store is unreachable. No request silently falls back to mock data once credentials
+exist.
 
 ### Database
 
@@ -145,6 +147,9 @@ it with the Supabase CLI (`supabase db push`) or `psql -f`. Deltas from the refe
 | `POST /api/v1/artifact-versions/{versionId}/submit` | submit a draft version (immutable afterwards) |
 | `POST /api/v1/artifact-versions/{versionId}/verification-runs` | run the deterministic evidence checks |
 | `POST /api/v1/artifact-versions/{versionId}/acceptance` | human accept / request revision / reject |
+| `POST /api/v1/tasks/{taskId}/transition` | task state machine (doc 02 §6 edges; guards `TASK_TRANSITION_INVALID` / `TASK_STILL_BLOCKED` / `TASK_NOT_COMPLETABLE`) |
+| `POST /api/v1/goals/{goalId}/dossier` | assemble the decision dossier export from accepted versions only |
+| `GET /api/v1/goals/{goalId}/dossier` | read the assembled dossier (public read) |
 | `POST /api/v1/goals/{goalId}/documents`, `POST /api/v1/documents/{documentId}/extract` | ingest + extract page text |
 | `GET /api/v1/goals/{goalId}/events?after=&limit=` | durable event catch-up |
 | `GET /api/v1/goals/{goalId}/space-view` | Space View projection (public read: topology, requests, tasks, dependencies, three measured metrics) |
@@ -164,14 +169,25 @@ answers `409 IDEMPOTENCY_KEY_REUSED`. Request bodies are strict: unknown fields 
   open request), 1 agent mandate, 28 events before the chain.
 - The drive script `scripts/drive-live-chain.ts` runs the real chain against production with
   the shared demo credential: agent execution through Nexus Auto → submit → deterministic
-  verification → human acceptance. Recorded result: v1 (served `glm-5p3`) missed the incident
-  notice criterion → verification `failed` → `revision_requested`; v2 (served
-  `deepseek-v4p1-flash-1214-ultrafast`) passed 3/3 → `accepted`.
-- Write access in live mode is opt-in: set `SPACECOORD_DEMO_SESSION_TOKEN` (unset by default)
-  and send `Authorization: Bearer <token>`. It maps to the seeded demo owner — one shared
-  credential for the buildathon demo, **no per-user authentication** in this scaffold. Compare
-  is constant-time; the value is never logged. Real Supabase Auth session verification is not
-  wired yet, so every write stays 401 without the demo credential.
+  verification → human acceptance → decision dossier assembly. Recorded results: v1 (served
+  `glm-5p3`) missed the incident notice criterion → verification `failed` → `revision_requested`;
+  v2 (served `deepseek-v4p1-flash-1214-ultrafast`) passed 3/3 → `accepted`; v3 (served `glm-5p3`,
+  $0.0043) passed 3/3 → `accepted` → dossier assembled with 3/3 required criteria supported.
+  Same-key retries replay the recorded commands (no second provider spend).
+- Decision dossier (public read, no login):
+  <https://space-coordination-chi.vercel.app/goals/cd3f029c-4824-4b08-a546-de34de4fa2a4/dossier>.
+  Composed ONLY from accepted artifact versions plus explicit unresolved items (open requests,
+  blocked tasks, uncovered criteria, pending decisions). Verification is structural; the final
+  decision is human-owned.
+- Sessions in live mode: a **real Supabase Auth access token** (JWT `Authorization: Bearer`) is
+  verified against Supabase Auth and mapped through `principals.auth_user_id` to an active human
+  principal; capabilities come from the principal's active membership roles (`owner` → all).
+  Verified live: a password-grant session performed a task transition (201); a forged token and
+  an anonymous request were both denied 401. There is no sign-in UI in this scaffold — tokens
+  come from Supabase Auth directly. Alternatively, for the buildathon demo, set
+  `SPACECOORD_DEMO_SESSION_TOKEN` (unset by default): one **shared** demo credential mapping to
+  the seeded demo owner, constant-time compare, never logged. Agent principals never
+  authenticate through this path (doc 03 §2: workers use scoped execution credentials).
 - Migration `002_evidence_candidates.sql` drops the (document_id, page_number) FK so candidate
   evidence with an out-of-range page is stored unvalidated and recorded as a failing
   verification finding (doc 17 §9). Applied to the live database.

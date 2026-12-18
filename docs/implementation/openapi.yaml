@@ -372,6 +372,79 @@ paths:
               schema: { $ref: '#/components/schemas/CommandResponse' }
         '404': { description: Version not found }
         '409': { description: Version is not a draft }
+  /tasks/{taskId}/transition:
+    post:
+      summary: "Task state machine transition (doc 02 §6 edges only: draft→ready, ready→in_progress, ready/in_progress→blocked, blocked→ready, in_progress→submitted, submitted→completed, in_progress→canceled)"
+      parameters:
+        - name: taskId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [status]
+              additionalProperties: false
+              properties:
+                status:
+                  type: string
+                  enum: [ready, in_progress, blocked, submitted, completed, canceled]
+                note: { type: string }
+      responses:
+        '201':
+          description: Task transitioned; body is the updated task
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '404': { description: Task not found }
+        '409':
+          description: "TASK_TRANSITION_INVALID (edge not permitted), TASK_STILL_BLOCKED (blocked→ready with a pending required dependency) or TASK_NOT_COMPLETABLE (submitted→completed without an accepted artifact version)"
+  /goals/{goalId}/dossier:
+    post:
+      summary: "Assemble the decision dossier export from ACCEPTED artifact versions only, plus explicit unresolved items (doc 10 §3F)"
+      parameters:
+        - name: goalId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                source_space_id: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Dossier artifact + version + full JSON content (deterministic markdown)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '404': { description: Goal not found }
+        '409': { description: "DOSSIER_NOT_COMPOSABLE (no accepted versions)" }
+        '422': { description: "DOSSIER_SPACE_NOT_FOUND (no dossier Source Space in this goal)" }
+    get:
+      summary: Read the assembled decision dossier (public read)
+      parameters:
+        - name: goalId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: "Dossier record {artifact, artifact_version, content}"
+          content:
+            application/json:
+              schema: { type: object, additionalProperties: true }
+        '404':
+          description: "GOAL_NOT_FOUND or DOSSIER_NOT_FOUND (not assembled yet)"
   /goals/{goalId}/events:
     get:
       summary: Read durable events after a cursor
