@@ -37,6 +37,7 @@ import type {
   ArtifactVersionRecord,
   ArtifactVersionSourceRef,
   CommandContext,
+  CommandResult,
   CreateExecutionInput,
   DomainEventRecord,
   EventPage,
@@ -83,11 +84,15 @@ export interface SeedTaskInput {
 }
 
 export interface ExecutionTestStore extends ExecutionStore {
-  /** Harness-only: stands in for the future artifact.submit route (draft → submitted). */
+  /**
+   * Harness-only: stands in for the future artifact.submit route (draft → submitted).
+   * Return shape aligned with the frozen SpaceCoordStore contract (CommandResult: data +
+   * primary event) and keeps the harness's full events array for assertions.
+   */
   submitArtifactVersion(
     artifactVersionId: string,
     ctx: CommandContext,
-  ): Promise<ExecutionCommandResult<ArtifactVersionRecord>>;
+  ): Promise<CommandResult<ArtifactVersionRecord> & { events: DomainEventRecord[] }>;
   seedTask(input: SeedTaskInput): TaskRecord;
   seedMandate(input: SeedMandateInput): MandateRecord;
   /** The stored draft artifact content of a version (harness-internal storage). */
@@ -668,7 +673,7 @@ export function createExecutionTestStore(): ExecutionTestStore {
     async submitArtifactVersion(
       artifactVersionId: string,
       ctx: CommandContext,
-    ): Promise<ExecutionCommandResult<ArtifactVersionRecord>> {
+    ): Promise<CommandResult<ArtifactVersionRecord> & { events: DomainEventRecord[] }> {
       const version = state.versions.get(artifactVersionId);
       if (!version) {
         throw new StoreError(
@@ -703,7 +708,7 @@ export function createExecutionTestStore(): ExecutionTestStore {
           submitted_at: version.submitted_at,
         },
       });
-      return { data: clone(version), events: [event] };
+      return { data: clone(version), event, events: [event] };
     },
 
     seedTask(input: SeedTaskInput): TaskRecord {

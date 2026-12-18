@@ -180,19 +180,34 @@ describe("migration 001 triggers (acceptance / verification / evidence)", () => 
     );
   });
 
-  it("rejects an evidence row whose (document_id, page_number) is not in document_pages — the documented FK divergence from the mock harness", async () => {
+  it("stores an out-of-range-page evidence candidate (migration 002) while the document FK and positive-page check remain", async () => {
     // The Phase-2 routes store candidate evidence rows UNVALIDATED and let the verification
-    // run record PAGE_OUT_OF_RANGE failures (docs/implementation/17 §9). The live database
-    // cannot store such a row because of evidence_document_page_fk; this test pins that fact
-    // so the Captain's reconciliation (validate-before-insert or migration 002) is explicit.
-    const message = await expectFailure(
+    // run record PAGE_OUT_OF_RANGE failures (docs/implementation/17 §9). Migration 002
+    // (Captain decision) dropped ONLY the composite evidence_document_page_fk so the
+    // database no longer blocks such rows; this test pins the post-002 state: the candidate
+    // IS stored, evidence.document_id still must resolve to a real document, and a
+    // non-positive page_number is still a malformed (rejected) citation.
+    const result = await harness?.db.query(
       `insert into evidence (artifact_version_id, criterion_id, evidence_type, document_id, page_number, quote_text, created_by_principal_id)
        values ($1, 'incident_notice', 'document_quote', $2, 4, 'A quote that was never on page four.', $3)`,
       [SUBMITTED_VERSION_ID, DOCUMENT_ID, TEST_OWNER_ID],
-      "evidence_document_page_fk",
     );
-    // Documented: the mock-side path records PAGE_OUT_OF_RANGE instead; the DB blocks the row.
-    expect(message).toMatch(/violates foreign key constraint/);
+    expect(result?.rowCount).toBe(1);
+
+    await expectFailure(
+      `insert into evidence (artifact_version_id, criterion_id, evidence_type, document_id, page_number, quote_text, created_by_principal_id)
+       values ($1, 'security_assurance', 'document_quote', $2, 2, 'Document does not exist.', $3)`,
+      [SUBMITTED_VERSION_ID, "00000000-0000-4000-8000-0000000000f1", TEST_OWNER_ID],
+      // evidence_scope_guard (migration 001) fires BEFORE the document FK and rejects
+      // the unknown document itself; the FK remains the second line behind it.
+      "EVIDENCE_SCOPE: document not found",
+    );
+    await expectFailure(
+      `insert into evidence (artifact_version_id, criterion_id, evidence_type, document_id, page_number, quote_text, created_by_principal_id)
+       values ($1, 'security_assurance', 'document_quote', $2, 0, 'Pages are one-based.', $3)`,
+      [SUBMITTED_VERSION_ID, DOCUMENT_ID, TEST_OWNER_ID],
+      "violates check constraint",
+    );
   });
 });
 

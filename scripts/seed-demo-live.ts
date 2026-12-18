@@ -186,10 +186,135 @@ async function main(): Promise<void> {
     },
   ];
   const requestIds: string[] = [];
+  const requestRecords: Array<{ id: string; title: string }> = [];
   for (const r of requests) {
     const res = await liveStore.createCoordinationRequest(r.input, ctx(r.key));
     requestIds.push(res.data.id);
+    requestRecords.push({ id: res.data.id, title: r.input.title });
   }
+
+  // 4b. Coordination lifecycle: acknowledge one request immediately (so acknowledgement
+  //     latency is real and small), respond+resolve another (a resolved request with a
+  //     response row), and leave the incident-notice request OPEN (the blocked-task story).
+  const incidentNotice = requestRecords[0]!.id; // "Incident notification terms: confirm the notice window" — stays open
+  const subprocessorRegister = requestRecords[1]!.id; // "Subprocessor register: locations per subprocessor"
+  const retentionScope = requestRecords[2]!.id; // "Retention scope: backups vs production systems"
+
+  await liveStore.acknowledgeCoordinationRequest(
+    retentionScope,
+    ctx("seed-live:req:retention-scope:ack:v1"),
+  );
+  await liveStore.respondToCoordinationRequest(
+    subprocessorRegister,
+    {
+      response_text:
+        "Register extract: three subprocessors (Meridian Analytics, EU; Cold Harbor Storage, US-East; Lantern Mail, EU) with processing locations, taken from the fictional register.",
+      resolve: true,
+    },
+    ctx("seed-live:req:subprocessor-register:respond:v1"),
+  );
+
+  // 4c. Mandate for the agent principal on the Due Diligence space (doc 03: mandate.issue).
+  const mandate = (
+    await liveStore.createMandate(
+      goalId,
+      due.id,
+      {
+        subject_principal_id: AGENT_ID,
+        scope_json: {
+          summary:
+            "Extract vendor facts from the supplied fictional packet and draft the due diligence findings with page-anchored evidence.",
+        },
+        allowed_operations: [
+          "task.read",
+          "task.execute",
+          "artifact.create",
+          "artifact.submit",
+          "coordination.create",
+        ],
+        allowed_models: ["auto"],
+      },
+      ctx("seed-live:mandate:due-diligence:v1"),
+    )
+  ).data;
+
+  // 4d. Tasks: one mandated agent task in Due Diligence, review tasks per space, and a
+  //     dossier task that will be blocked by the open incident-notice request.
+  const extractTask = (
+    await liveStore.createTask(
+      goalId,
+      due.id,
+      {
+        title: "Extract vendor facts and draft due diligence findings",
+        description:
+          "Draft findings for every mandatory criterion, each backed by a quote from a cited packet page.",
+        mandate_id: mandate.id,
+        priority: "high",
+        acceptance_criteria: [
+          { id: "retention_deletion", title: "Data retention and deletion", mandatory: true },
+          { id: "subprocessors", title: "Subprocessor disclosure", mandatory: true },
+          { id: "incident_notice", title: "Incident notification terms", mandatory: true },
+        ],
+      },
+      ctx("seed-live:task:extract-findings:v1"),
+    )
+  ).data;
+
+  const securityTask = (
+    await liveStore.createTask(
+      goalId,
+      security.id,
+      {
+        title: "Review security summary for incident notification terms",
+        description: "Confirm the 72-hour notice window from the fictional security summary.",
+        priority: "normal",
+      },
+      ctx("seed-live:task:security-review:v1"),
+    )
+  ).data;
+
+  const subprocessorTask = (
+    await liveStore.createTask(
+      goalId,
+      subprocessors.id,
+      {
+        title: "Enumerate subprocessors and processing locations",
+        description: "List every subprocessor from the fictional register with its location.",
+        priority: "normal",
+      },
+      ctx("seed-live:task:subprocessor-audit:v1"),
+    )
+  ).data;
+
+  const dossierTask = (
+    await liveStore.createTask(
+      goalId,
+      dossier.id,
+      {
+        title: "Assemble the decision dossier",
+        description:
+          "Blocked until the incident notification terms are confirmed by the Security and Privacy Review.",
+        priority: "high",
+      },
+      ctx("seed-live:task:decision-dossier:v1"),
+    )
+  ).data;
+
+  // 4e. Required dependency: the dossier task cannot proceed until the incident-notice
+  //     request resolves. This leaves the task genuinely blocked (blocked_duration is real).
+  const dossierDependency = (
+    await liveStore.createDependency(
+      goalId,
+      {
+        dependent_task_id: dossierTask.id,
+        prerequisite_type: "coordination_request",
+        prerequisite_id: incidentNotice,
+        dependency_kind: "required",
+      },
+      ctx("seed-live:dep:dossier-incident-notice:v1"),
+    )
+  ).data;
+
 
   // 5. Documents: upload the five fictional PDFs into Supabase Storage, create the rows,
   //    then run the real extraction pipeline (unpdf) so pages exist for evidence checks.
@@ -231,12 +356,31 @@ async function main(): Promise<void> {
 
   // 6. Summary (ids and counts only — no secrets).
   const view = await liveStore.getSpaceView(goalId);
+  const summaryTasks = [extractTask, securityTask, subprocessorTask, dossierTask].map((t) => ({
+    id: t.id,
+    title: t.title,
+    status: t.status,
+    space: t.source_space_id === due.id ? "Due Diligence"
+      : t.source_space_id === security.id ? "Security and Privacy Review"
+      : t.source_space_id === subprocessors.id ? "Subprocessor Audit"
+      : "Decision Dossier",
+  }));
   console.log(
     JSON.stringify(
       {
         goal_id: goalId,
         spaces: [due, security, subprocessors, dossier].map((s) => ({ id: s.id, name: s.name })),
-        requests: requestIds,
+        requests: requestRecords,
+        request_states: {
+          incident_notice_open: incidentNotice,
+          subprocessor_register_resolved: subprocessorRegister,
+          retention_scope_acknowledged: retentionScope,
+        },
+        mandate: { id: mandate.id, subject: AGENT_ID, space: due.id },
+        tasks: summaryTasks,
+        agent_task: extractTask.id,
+        blocked_task: dossierTask.id,
+        blocked_by_dependency: dossierDependency.id,
         documents: docs,
         event_cursor: view?.event_cursor ?? null,
         public_view_path: `/view/${goalId}`,

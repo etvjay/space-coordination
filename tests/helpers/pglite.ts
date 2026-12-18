@@ -14,15 +14,15 @@
  * single fork so only one instance ever exists at a time.
  */
 
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import path from "node:path";
 import { PGlite } from "@electric-sql/pglite";
 import type { DbClient, DbExecutor, DbQueryResult } from "../../lib/db/client";
 
-export const MIGRATION_SQL_PATH = path.resolve(
-  process.cwd(),
-  "supabase/migrations/001_initial_schema.sql",
-);
+export const MIGRATIONS_DIR = path.resolve(process.cwd(), "supabase/migrations");
+
+/** Kept for backwards compatibility: the first migration file. */
+export const MIGRATION_SQL_PATH = path.join(MIGRATIONS_DIR, "001_initial_schema.sql");
 
 export const TEST_ORG_ID = "00000000-0000-4000-8000-000000000001";
 export const TEST_OWNER_ID = "00000000-0000-4000-8000-000000000011";
@@ -93,10 +93,17 @@ function setSharedPglite(pglite: PGlite | undefined): void {
 
 async function bootPglite(): Promise<PGlite> {
   const pglite = new PGlite();
-  const raw = readFileSync(MIGRATION_SQL_PATH, "utf8");
-  // PGlite has no pgcrypto contrib module; gen_random_uuid() is core since PG13.
-  const sql = raw.replace(/^create extension if not exists pgcrypto;$/m, "");
-  await pglite.exec(sql);
+  // Apply every migration in supabase/migrations in lexical order, mirroring how the
+  // intended Supabase deployment applies them (001, 002, ...). PGlite has no pgcrypto
+  // contrib module; gen_random_uuid() is core since PG13.
+  const files = readdirSync(MIGRATIONS_DIR)
+    .filter((file) => file.endsWith(".sql"))
+    .sort();
+  for (const file of files) {
+    const raw = readFileSync(path.join(MIGRATIONS_DIR, file), "utf8");
+    const sql = raw.replace(/^create extension if not exists pgcrypto;$/m, "");
+    await pglite.exec(sql);
+  }
   return pglite;
 }
 

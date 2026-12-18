@@ -18,11 +18,20 @@
  */
 
 import type {
+  AcceptanceDecisionInput,
+  AcceptanceDecisionRecord,
+  ArtifactRecord,
+  ArtifactVersionContext,
+  ArtifactVersionRecord,
+  ArtifactVersionSourceRef,
   CommandContext,
   CommandResult,
   CoordinationRequestRecord,
   CoordinationRequestState,
+  CoordinationResponseRecord,
+  CreateExecutionInput,
   Criterion,
+  DependencyRecord,
   DocumentCreateInput,
   DocumentExtractionStatus,
   DocumentExtractionUpdate,
@@ -30,23 +39,44 @@ import type {
   DocumentRecord,
   DomainEventRecord,
   EventPage,
+  EvidenceRecord,
+  EvidenceRowInput,
+  ExecutionCommandResult,
+  ExecutionCompletionInput,
+  ExecutionFailureInput,
+  ExecutionRecord,
+  ExecutionStore,
   GoalRecord,
+  MandateRecord,
   MetricView,
   SourceSpaceRecord,
   SpaceCoordStore,
   SpaceViewProjection,
+  TaskCriterion,
+  TaskRecord,
+  VerificationRunInput,
+  VerificationRunRecord,
 } from "./types";
 import { StoreError } from "./types";
 import type {
+  CoordinationDeclineInput,
   CoordinationRequestCreateInput,
+  CoordinationRespondInput,
+  DependencyCreateInput,
   GoalCreateInput,
+  MandateCreateInput,
   SourceSpaceCreateInput,
+  TaskCreateInput,
 } from "../validation/schemas";
 import type { DbClient, DbExecutor } from "../db/client";
 import { getPgDbClientFromEnv } from "../db/client";
 import { beginIdempotent, completeIdempotent } from "../db/idempotency";
 import { hashOperationInput } from "../db/request-hash";
 import { storageBackendFromKey } from "../storage/keys";
+import { computeEvidenceCompleteness } from "../checks/completeness";
+import { checkQuoteVerbatim } from "../checks/validators/quote";
+import { resolveDocumentStorage } from "../storage";
+import { getConfig } from "../config";
 
 // ---------------------------------------------------------------------------
 // Row shapes (snake_case matches migration 001)
@@ -98,6 +128,8 @@ interface CoordinationRequestRow {
   trace_id: string;
   created_at: Date | string;
   updated_at: Date | string;
+  acknowledged_at: Date | string | null;
+  resolved_at: Date | string | null;
 }
 
 interface EventRow {
@@ -233,6 +265,8 @@ function mapCoordinationRequest(row: CoordinationRequestRow): CoordinationReques
     trace_id: row.trace_id,
     created_at: iso(row.created_at),
     updated_at: iso(row.updated_at),
+    acknowledged_at: row.acknowledged_at === null ? null : iso(row.acknowledged_at),
+    resolved_at: row.resolved_at === null ? null : iso(row.resolved_at),
     simulated: false,
   };
 }
@@ -296,6 +330,404 @@ function mapDocumentPage(row: DocumentPageRow): DocumentPageRecord {
 }
 
 // ---------------------------------------------------------------------------
+// P0 + execution-surface row shapes and mappers (tasks, mandates, dependencies,
+// executions, artifacts, artifact_versions, evidence, verification_runs,
+// acceptance_decisions, coordination_responses)
+// ---------------------------------------------------------------------------
+
+interface TaskRow {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  source_space_id: string;
+  title: string;
+  description: string;
+  assignee_principal_id: string | null;
+  mandate_id: string | null;
+  acceptance_criteria: unknown;
+  priority: string;
+  status: string;
+  due_at: Date | string | null;
+  completed_at: Date | string | null;
+  created_by_principal_id: string;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface MandateRow {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  source_space_id: string;
+  subject_principal_id: string;
+  issued_by_principal_id: string;
+  scope_json: unknown;
+  allowed_operations: unknown;
+  denied_operations: unknown;
+  allowed_models: unknown;
+  allowed_tools: unknown;
+  resource_limits: unknown;
+  approval_gates: unknown;
+  status: string;
+  issued_at: Date | string;
+  expires_at: Date | string | null;
+}
+
+interface DependencyRow {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  dependent_task_id: string;
+  prerequisite_type: string;
+  prerequisite_id: string;
+  dependency_kind: string;
+  state: string;
+  created_by_principal_id: string;
+  resolution_reason: string | null;
+  resolved_by_principal_id: string | null;
+  created_at: Date | string;
+  resolved_at: Date | string | null;
+}
+
+interface ExecutionRow {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  source_space_id: string;
+  task_id: string;
+  principal_id: string;
+  mandate_id: string;
+  provider: string;
+  model: string;
+  status: string;
+  // NOTE: executions has NO execution_mode column (migration 001) — the mode is a
+  // per-command input; records reconstruct it as "inline" (doc 17 §6: inline is the
+  // demo path, QStash the documented production path).
+  trace_id: string;
+  provider_request_id: string | null;
+  input_tokens: number | null;
+  output_tokens: number | null;
+  duration_ms: number | null;
+  error_code: string | null;
+  error_message_safe: string | null;
+  started_at: Date | string | null;
+  finished_at: Date | string | null;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface ArtifactRow {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  source_space_id: string;
+  task_id: string | null;
+  name: string;
+  artifact_type: string;
+  current_version_number: number;
+  created_by_principal_id: string;
+  created_at: Date | string;
+  updated_at: Date | string;
+}
+
+interface ArtifactVersionRow {
+  id: string;
+  artifact_id: string;
+  version_number: number;
+  content_type: string;
+  storage_key: string;
+  content_sha256: string;
+  created_by_principal_id: string;
+  execution_id: string | null;
+  status: string;
+  source_refs: unknown;
+  submitted_at: Date | string | null;
+  created_at: Date | string;
+}
+
+interface EvidenceRow {
+  id: string;
+  artifact_version_id: string;
+  criterion_id: string;
+  evidence_type: string;
+  document_id: string | null;
+  page_number: number | null;
+  quote_text: string | null;
+  locator: string | null;
+  check_reference: unknown;
+  created_by_principal_id: string;
+  created_at: Date | string;
+}
+
+interface VerificationRunRow {
+  id: string;
+  artifact_version_id: string;
+  check_set_id: string;
+  check_set_revision: string;
+  result: string;
+  findings: unknown;
+  started_at: Date | string;
+  completed_at: Date | string;
+  created_by_principal_id: string;
+  created_at: Date | string;
+}
+
+interface AcceptanceDecisionRow {
+  id: string;
+  artifact_version_id: string;
+  decision: string;
+  reviewer_principal_id: string;
+  criteria_revision: string;
+  reason: string;
+  verification_run_id: string | null;
+  created_at: Date | string;
+}
+
+interface CoordinationResponseRow {
+  id: string;
+  request_id: string;
+  responder_principal_id: string;
+  response_text: string;
+  artifact_version_id: string | null;
+  created_at: Date | string;
+}
+
+function asTaskCriteria(value: unknown): TaskCriterion[] {
+  if (!Array.isArray(value)) return [];
+  const out: TaskCriterion[] = [];
+  for (const item of value) {
+    if (item === null || typeof item !== "object") continue;
+    const record = item as Record<string, unknown>;
+    if (typeof record.id !== "string" || typeof record.title !== "string") continue;
+    out.push({
+      id: record.id,
+      title: record.title,
+      description: typeof record.description === "string" ? record.description : undefined,
+      mandatory: record.mandatory === true,
+    });
+  }
+  return out;
+}
+
+function mapTask(row: TaskRow): TaskRecord {
+  return {
+    id: row.id,
+    organization_id: row.organization_id,
+    goal_id: row.goal_id,
+    source_space_id: row.source_space_id,
+    title: row.title,
+    description: row.description,
+    assignee_principal_id: row.assignee_principal_id,
+    mandate_id: row.mandate_id,
+    acceptance_criteria: asTaskCriteria(row.acceptance_criteria),
+    priority: row.priority as TaskRecord["priority"],
+    status: row.status as TaskRecord["status"],
+    created_by_principal_id: row.created_by_principal_id,
+    created_at: iso(row.created_at),
+    updated_at: iso(row.updated_at),
+    simulated: false,
+  };
+}
+
+function mapMandate(row: MandateRow): MandateRecord {
+  return {
+    id: row.id,
+    organization_id: row.organization_id,
+    goal_id: row.goal_id,
+    source_space_id: row.source_space_id,
+    subject_principal_id: row.subject_principal_id,
+    issued_by_principal_id: row.issued_by_principal_id,
+    scope_json: asRecord(row.scope_json),
+    allowed_operations: asStringArray(row.allowed_operations),
+    denied_operations: asStringArray(row.denied_operations),
+    allowed_models: asStringArray(row.allowed_models),
+    allowed_tools: asStringArray(row.allowed_tools),
+    resource_limits: asRecord(row.resource_limits),
+    approval_gates: Array.isArray(row.approval_gates) ? row.approval_gates : [],
+    status: row.status as MandateRecord["status"],
+    issued_at: iso(row.issued_at),
+    expires_at: row.expires_at === null ? null : iso(row.expires_at),
+    simulated: false,
+  };
+}
+
+function mapDependency(row: DependencyRow): DependencyRecord {
+  return {
+    id: row.id,
+    organization_id: row.organization_id,
+    goal_id: row.goal_id,
+    dependent_task_id: row.dependent_task_id,
+    prerequisite_type: row.prerequisite_type as DependencyRecord["prerequisite_type"],
+    prerequisite_id: row.prerequisite_id,
+    dependency_kind: row.dependency_kind as DependencyRecord["dependency_kind"],
+    state: row.state as DependencyRecord["state"],
+    created_by_principal_id: row.created_by_principal_id,
+    resolution_reason: row.resolution_reason,
+    resolved_by_principal_id: row.resolved_by_principal_id,
+    created_at: iso(row.created_at),
+    resolved_at: row.resolved_at === null ? null : iso(row.resolved_at),
+    simulated: false,
+  };
+}
+
+/**
+ * cost_usd is NOT a DB column (migration 001): the value is persisted inside the stored
+ * draft artifact version content provenance and re-exposed on the record from the
+ * completion input (docs/implementation/17 §4).
+ */
+function mapExecution(
+  row: ExecutionRow,
+  costUsd: number | null,
+  executionMode: ExecutionRecord["execution_mode"] = "inline",
+): ExecutionRecord {
+  return {
+    id: row.id,
+    organization_id: row.organization_id,
+    goal_id: row.goal_id,
+    source_space_id: row.source_space_id,
+    task_id: row.task_id,
+    principal_id: row.principal_id,
+    mandate_id: row.mandate_id,
+    provider: row.provider,
+    model: row.model,
+    status: row.status as ExecutionRecord["status"],
+    // No DB column: the requested mode is carried on the record at creation; every
+    // execution in this build is inline (doc 17 §6).
+    execution_mode: executionMode,
+    trace_id: row.trace_id,
+    provider_request_id: row.provider_request_id,
+    input_tokens: row.input_tokens === null ? null : Number(row.input_tokens),
+    output_tokens: row.output_tokens === null ? null : Number(row.output_tokens),
+    cost_usd: costUsd,
+    duration_ms: row.duration_ms === null ? null : Number(row.duration_ms),
+    error_code: row.error_code,
+    error_message_safe: row.error_message_safe,
+    started_at: row.started_at === null ? null : iso(row.started_at),
+    finished_at: row.finished_at === null ? null : iso(row.finished_at),
+    created_at: iso(row.created_at),
+    simulated: false,
+  };
+}
+
+function mapArtifact(row: ArtifactRow): ArtifactRecord {
+  return {
+    id: row.id,
+    organization_id: row.organization_id,
+    goal_id: row.goal_id,
+    source_space_id: row.source_space_id,
+    task_id: row.task_id,
+    name: row.name,
+    artifact_type: row.artifact_type,
+    current_version_number: Number(row.current_version_number),
+    created_by_principal_id: row.created_by_principal_id,
+    created_at: iso(row.created_at),
+    updated_at: iso(row.updated_at),
+    simulated: false,
+  };
+}
+
+function mapArtifactVersion(row: ArtifactVersionRow): ArtifactVersionRecord {
+  const refs: ArtifactVersionSourceRef[] = [];
+  if (Array.isArray(row.source_refs)) {
+    for (const item of row.source_refs) {
+      if (item === null || typeof item !== "object") continue;
+      const record = item as Record<string, unknown>;
+      if (typeof record.document_id !== "string" || typeof record.page_number !== "number") continue;
+      refs.push({
+        document_id: record.document_id,
+        page_number: record.page_number,
+        locator: typeof record.locator === "string" ? record.locator : undefined,
+      });
+    }
+  }
+  return {
+    id: row.id,
+    artifact_id: row.artifact_id,
+    version_number: Number(row.version_number),
+    content_type: row.content_type,
+    storage_key: row.storage_key,
+    content_sha256: row.content_sha256,
+    created_by_principal_id: row.created_by_principal_id,
+    execution_id: row.execution_id,
+    status: row.status as ArtifactVersionRecord["status"],
+    source_refs: refs,
+    created_at: iso(row.created_at),
+    submitted_at: row.submitted_at === null ? null : iso(row.submitted_at),
+    simulated: false,
+  };
+}
+
+function mapEvidence(row: EvidenceRow): EvidenceRecord {
+  return {
+    id: row.id,
+    artifact_version_id: row.artifact_version_id,
+    criterion_id: row.criterion_id,
+    evidence_type: row.evidence_type as EvidenceRecord["evidence_type"],
+    document_id: row.document_id,
+    page_number: row.page_number === null ? null : Number(row.page_number),
+    quote_text: row.quote_text,
+    locator: row.locator,
+    check_reference:
+      row.check_reference !== null && typeof row.check_reference === "object"
+        ? asRecord(row.check_reference)
+        : null,
+    created_by_principal_id: row.created_by_principal_id,
+    created_at: iso(row.created_at),
+    simulated: false,
+  };
+}
+
+function mapVerificationRun(row: VerificationRunRow): VerificationRunRecord {
+  return {
+    id: row.id,
+    artifact_version_id: row.artifact_version_id,
+    check_set_id: row.check_set_id,
+    check_set_revision: row.check_set_revision,
+    result: row.result as VerificationRunRecord["result"],
+    findings: Array.isArray(row.findings) ? row.findings : [],
+    started_at: iso(row.started_at),
+    completed_at: iso(row.completed_at),
+    created_by_principal_id: row.created_by_principal_id,
+    created_at: iso(row.created_at),
+    simulated: false,
+  };
+}
+
+function mapAcceptanceDecision(row: AcceptanceDecisionRow): AcceptanceDecisionRecord {
+  return {
+    id: row.id,
+    artifact_version_id: row.artifact_version_id,
+    decision: row.decision as AcceptanceDecisionRecord["decision"],
+    reviewer_principal_id: row.reviewer_principal_id,
+    criteria_revision: row.criteria_revision,
+    reason: row.reason,
+    verification_run_id: row.verification_run_id,
+    created_at: iso(row.created_at),
+    simulated: false,
+  };
+}
+
+/**
+ * coordination_responses has no response_kind column; the kind is derived from the
+ * command that inserted the row (types.ts CoordinationResponseRecord).
+ */
+function mapCoordinationResponse(
+  row: CoordinationResponseRow,
+  responseKind: CoordinationResponseRecord["response_kind"],
+): CoordinationResponseRecord {
+  return {
+    id: row.id,
+    request_id: row.request_id,
+    responder_principal_id: row.responder_principal_id,
+    response_kind: responseKind,
+    response_text: row.response_text,
+    artifact_version_id: row.artifact_version_id,
+    created_at: iso(row.created_at),
+    simulated: false,
+  };
+}
+
+// ---------------------------------------------------------------------------
 // Error mapping — never leak SQL text, params or credentials
 // ---------------------------------------------------------------------------
 
@@ -321,8 +753,90 @@ function errorCode(error: unknown): string | undefined {
   return undefined;
 }
 
+/**
+ * Migration-001 guard triggers raise exceptions with stable prefixes (sqlstate P0001,
+ * which the generic mapping below would otherwise downgrade to a 503). Every command
+ * pre-validates the same rules; this mapping is the defence-in-depth net so a trigger
+ * failure surfaces as a stable StoreError code instead.
+ */
+const TRIGGER_ERROR_ENTRIES: Array<{
+  prefix: string;
+  code: StoreError["code"];
+  message: string;
+  httpStatus: number;
+}> = [
+  {
+    prefix: "TASK_ASSIGNEE_NOT_MEMBER",
+    code: "ASSIGNEE_NOT_MEMBER",
+    message: "Assignee must hold an active membership in the task's Source Space (or its Goal Space).",
+    httpStatus: 422,
+  },
+  {
+    prefix: "DEPENDENCY_CYCLE",
+    code: "DEPENDENCY_CYCLE",
+    message: "The dependency would create a cycle in the required-dependency graph.",
+    httpStatus: 422,
+  },
+  {
+    prefix: "DEPENDENCY_SCOPE",
+    code: "DEPENDENCY_SCOPE",
+    message: "The dependency prerequisite is not in scope for this Goal Space.",
+    httpStatus: 422,
+  },
+  {
+    prefix: "DEPENDENCY_PREREQUISITE_NOT_FOUND",
+    code: "DEPENDENCY_PREREQUISITE_NOT_FOUND",
+    message: "The dependency prerequisite does not exist.",
+    httpStatus: 422,
+  },
+  {
+    prefix: "ACCEPTANCE_INVALID_STATE",
+    code: "ARTIFACT_VERSION_STATE_INVALID",
+    message: "Acceptance requires a submitted or under_review artifact version.",
+    httpStatus: 409,
+  },
+  {
+    prefix: "ACCEPTANCE_VERIFICATION_MISMATCH",
+    code: "ACCEPTANCE_VERIFICATION_MISMATCH",
+    message:
+      "Referenced verification run does not exist or belongs to a different artifact version.",
+    httpStatus: 422,
+  },
+  {
+    prefix: "ACCEPTANCE_REVIEWER_NOT_HUMAN",
+    code: "ACCEPTANCE_REVIEWER_NOT_HUMAN",
+    message:
+      "Acceptance must be recorded by a human or system policy principal, not an agent.",
+    httpStatus: 403,
+  },
+  {
+    prefix: "EVIDENCE_SCOPE",
+    code: "VALIDATION_FAILED",
+    message: "Evidence document must belong to the same Goal Space as the artifact version.",
+    httpStatus: 422,
+  },
+];
+
+function mapTriggerError(error: unknown): StoreError | null {
+  if (!(error instanceof Error)) return null;
+  const message = error.message ?? "";
+  for (const entry of TRIGGER_ERROR_ENTRIES) {
+    if (message.startsWith(entry.prefix)) {
+      return new StoreError(
+        entry.code,
+        `${entry.message} (database guard)`,
+        entry.httpStatus,
+        { guard: entry.prefix },
+      );
+    }
+  }
+  return null;
+}
+
 function mapDbError(operation: string, error: unknown): StoreError {
   if (error instanceof StoreError) return error;
+  const triggered = mapTriggerError(error);
+  if (triggered) return triggered;
   const code = errorCode(error);
   if (code && (UNAVAILABLE_CODES.has(code) || code.startsWith("08"))) {
     return new StoreError(
@@ -484,7 +998,12 @@ function noDataMetric(definition: string): MetricView {
   };
 }
 
-function buildLiveStore(resolveDb: () => DbClient): SpaceCoordStore {
+/** Postgres numerics arrive as strings; medians are reported to millisecond precision. */
+function roundSeconds(value: string | number): number {
+  return Math.round(Number(value) * 1000) / 1000;
+}
+
+function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
   async function withDb<T>(
     operation: string,
     work: (db: DbClient) => Promise<T>,
@@ -808,6 +1327,840 @@ function buildLiveStore(resolveDb: () => DbClient): SpaceCoordStore {
       );
     },
 
+    async createTask(
+      goalId: string,
+      sourceSpaceId: string,
+      input: TaskCreateInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<TaskRecord>> {
+      return withDb("createTask", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "task.create";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { goalId, sourceSpaceId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") return idem.response as CommandResult<TaskRecord>;
+
+          const goalResult = await tx.query<{ id: string; organization_id: string }>(
+            "select id, organization_id from goal_spaces where id = $1",
+            [goalId],
+          );
+          const goal = goalResult.rows[0];
+          if (!goal) {
+            throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+              goal_id: goalId,
+            });
+          }
+          const spaceResult = await tx.query<{ id: string; goal_id: string }>(
+            "select id, goal_id from source_spaces where id = $1",
+            [sourceSpaceId],
+          );
+          const space = spaceResult.rows[0];
+          if (!space) {
+            throw new StoreError("SOURCE_SPACE_NOT_FOUND", "Source Space not found or not visible.", 404, {
+              source_space_id: sourceSpaceId,
+            });
+          }
+          if (space.goal_id !== goalId) {
+            throw new StoreError(
+              "SOURCE_SPACE_GOAL_MISMATCH",
+              "source_space_id must reference a Source Space in the same Goal Space.",
+              422,
+              { source_space_id: sourceSpaceId, goal_id: goalId },
+            );
+          }
+
+          if (input.mandate_id !== undefined && input.mandate_id !== null) {
+            const mandateResult = await tx.query<{
+              id: string;
+              goal_id: string;
+              source_space_id: string;
+              status: string;
+            }>("select id, goal_id, source_space_id, status from mandates where id = $1", [
+              input.mandate_id,
+            ]);
+            const mandate = mandateResult.rows[0];
+            if (!mandate) {
+              throw new StoreError("MANDATE_NOT_FOUND", "Mandate not found or not visible.", 404, {
+                mandate_id: input.mandate_id,
+              });
+            }
+            if (mandate.status !== "active") {
+              throw new StoreError(
+                "MANDATE_NOT_ACTIVE",
+                `Task execution requires an active mandate (current: ${mandate.status}).`,
+                422,
+                { mandate_id: mandate.id, status: mandate.status },
+              );
+            }
+            if (mandate.goal_id !== goalId || mandate.source_space_id !== sourceSpaceId) {
+              throw new StoreError(
+                "MANDATE_SCOPE_DENIED",
+                "The mandate is not scoped to this Source Space.",
+                422,
+                { mandate_id: mandate.id, source_space_id: sourceSpaceId },
+              );
+            }
+          }
+
+          const criteria = (input.acceptance_criteria ?? []).map((criterion) => ({
+            id: criterion.id,
+            title: criterion.title,
+            mandatory: criterion.mandatory,
+          }));
+          // task_assignee_membership_guard (migration 001) is the assignee backstop; its
+          // exception maps to ASSIGNEE_NOT_MEMBER via mapTriggerError.
+          const inserted = await tx.query<TaskRow>(
+            `insert into tasks (
+               organization_id, goal_id, source_space_id, title, description,
+               assignee_principal_id, mandate_id, acceptance_criteria, priority, due_at,
+               status, created_by_principal_id
+             ) values ($1, $2, $3, $4, $5, $6, $7, $8::jsonb, $9, $10, 'draft', $11)
+             returning *`,
+            [
+              goal.organization_id,
+              goalId,
+              sourceSpaceId,
+              input.title,
+              input.description ?? "",
+              input.assignee_principal_id ?? null,
+              input.mandate_id ?? null,
+              JSON.stringify(criteria),
+              input.priority ?? "normal",
+              input.due_at ?? null,
+              ctx.principalId,
+            ],
+          );
+          const row = inserted.rows[0];
+          if (!row) throw new Error("tasks insert returned no row");
+          const task = mapTask(row);
+          const event = await insertEvent(tx, {
+            organizationId: goal.organization_id,
+            goalId,
+            sourceSpaceId,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "task.created",
+            aggregateType: "task",
+            aggregateId: task.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              goal_id: goalId,
+              source_space_id: sourceSpaceId,
+              task_id: task.id,
+              title: task.title,
+              status: task.status,
+              simulated: false,
+            },
+          });
+          const result: CommandResult<TaskRecord> = { data: task, event };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async createDependency(
+      goalId: string,
+      input: DependencyCreateInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<DependencyRecord>> {
+      return withDb("createDependency", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "dependency.create";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { goalId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") return idem.response as CommandResult<DependencyRecord>;
+
+          const goalResult = await tx.query<{ id: string; organization_id: string }>(
+            "select id, organization_id from goal_spaces where id = $1",
+            [goalId],
+          );
+          const goal = goalResult.rows[0];
+          if (!goal) {
+            throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+              goal_id: goalId,
+            });
+          }
+          const dependentResult = await tx.query<TaskRow>(
+            "select * from tasks where id = $1 and goal_id = $2",
+            [input.dependent_task_id, goalId],
+          );
+          const dependent = dependentResult.rows[0];
+          if (!dependent) {
+            throw new StoreError(
+              "TASK_NOT_FOUND",
+              "Dependent task not found in this Goal Space.",
+              404,
+              { dependent_task_id: input.dependent_task_id, goal_id: goalId },
+            );
+          }
+
+          // Prerequisite existence/scope by type (doc 05 §8).
+          if (input.prerequisite_type === "task") {
+            const prereqResult = await tx.query<{ id: string; goal_id: string }>(
+              "select id, goal_id from tasks where id = $1",
+              [input.prerequisite_id],
+            );
+            const prereq = prereqResult.rows[0];
+            if (!prereq) {
+              throw new StoreError(
+                "PREREQUISITE_NOT_FOUND",
+                "Prerequisite task not found.",
+                404,
+                { prerequisite_id: input.prerequisite_id },
+              );
+            }
+            if (prereq.goal_id !== goalId) {
+              throw new StoreError(
+                "DEPENDENCY_SCOPE",
+                "A task prerequisite must belong to the same Goal Space.",
+                422,
+                { prerequisite_id: input.prerequisite_id, goal_id: goalId },
+              );
+            }
+          } else if (input.prerequisite_type === "coordination_request") {
+            const prereqResult = await tx.query<{ id: string; goal_id: string }>(
+              "select id, goal_id from coordination_requests where id = $1",
+              [input.prerequisite_id],
+            );
+            const prereq = prereqResult.rows[0];
+            if (!prereq || prereq.goal_id !== goalId) {
+              throw new StoreError(
+                "PREREQUISITE_NOT_FOUND",
+                "Prerequisite coordination request not found in this Goal Space.",
+                404,
+                { prerequisite_id: input.prerequisite_id },
+              );
+            }
+          } else if (input.prerequisite_type === "artifact_version") {
+            const prereqResult = await tx.query<{ id: string }>(
+              "select id from artifact_versions where id = $1",
+              [input.prerequisite_id],
+            );
+            if (!prereqResult.rows[0]) {
+              throw new StoreError(
+                "PREREQUISITE_NOT_FOUND",
+                "Prerequisite artifact version not found.",
+                404,
+                { prerequisite_id: input.prerequisite_id },
+              );
+            }
+          } else {
+            const prereqResult = await tx.query<{ id: string }>(
+              "select id from acceptance_decisions where id = $1",
+              [input.prerequisite_id],
+            );
+            if (!prereqResult.rows[0]) {
+              throw new StoreError(
+                "PREREQUISITE_NOT_FOUND",
+                "Prerequisite acceptance decision not found.",
+                404,
+                { prerequisite_id: input.prerequisite_id },
+              );
+            }
+          }
+
+          // dependency_integrity_guard (cycle/scope/prerequisite) maps via mapTriggerError.
+          const inserted = await tx.query<DependencyRow>(
+            `insert into dependencies (
+               organization_id, goal_id, dependent_task_id, prerequisite_type, prerequisite_id,
+               dependency_kind, state, created_by_principal_id
+             ) values ($1, $2, $3, $4, $5, $6, 'pending', $7)
+             returning *`,
+            [
+              goal.organization_id,
+              goalId,
+              input.dependent_task_id,
+              input.prerequisite_type,
+              input.prerequisite_id,
+              input.dependency_kind ?? "required",
+              ctx.principalId,
+            ],
+          );
+          const row = inserted.rows[0];
+          if (!row) throw new Error("dependencies insert returned no row");
+          const dependency = mapDependency(row);
+          const event = await insertEvent(tx, {
+            organizationId: goal.organization_id,
+            goalId,
+            sourceSpaceId: dependent.source_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "dependency.created",
+            aggregateType: "dependency",
+            aggregateId: dependency.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              goal_id: goalId,
+              dependency_id: dependency.id,
+              dependent_task_id: dependency.dependent_task_id,
+              prerequisite_type: dependency.prerequisite_type,
+              prerequisite_id: dependency.prerequisite_id,
+              dependency_kind: dependency.dependency_kind,
+              state: dependency.state,
+              simulated: false,
+            },
+          });
+
+          // A required pending dependency blocks the dependent task (doc 05 §8).
+          const blockableStatuses = ["draft", "ready", "in_progress"];
+          if (dependency.dependency_kind === "required" && blockableStatuses.includes(dependent.status)) {
+            const blocked = await tx.query<TaskRow>(
+              `update tasks
+                  set status = 'blocked', updated_at = now()
+                where id = $1 and status = any($2)
+                returning *`,
+              [dependent.id, blockableStatuses],
+            );
+            const blockedTask = blocked.rows[0];
+            if (blockedTask) {
+              await insertEvent(tx, {
+                organizationId: goal.organization_id,
+                goalId,
+                sourceSpaceId: blockedTask.source_space_id,
+                actorPrincipalId: ctx.principalId,
+                actorType: "human",
+                eventType: "task.blocked",
+                aggregateType: "task",
+                aggregateId: blockedTask.id,
+                traceId: ctx.traceId,
+                idempotencyKey: ctx.idempotencyKey,
+                data: {
+                  goal_id: goalId,
+                  source_space_id: blockedTask.source_space_id,
+                  task_id: blockedTask.id,
+                  dependency_id: dependency.id,
+                  from_status: dependent.status,
+                  to_status: "blocked",
+                  simulated: false,
+                },
+              });
+            }
+          }
+
+          const result: CommandResult<DependencyRecord> = { data: dependency, event };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async createMandate(
+      goalId: string,
+      sourceSpaceId: string,
+      input: MandateCreateInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<MandateRecord>> {
+      return withDb("createMandate", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "mandate.issue";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { goalId, sourceSpaceId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") return idem.response as CommandResult<MandateRecord>;
+
+          const goalResult = await tx.query<{ id: string; organization_id: string }>(
+            "select id, organization_id from goal_spaces where id = $1",
+            [goalId],
+          );
+          const goal = goalResult.rows[0];
+          if (!goal) {
+            throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+              goal_id: goalId,
+            });
+          }
+          const spaceResult = await tx.query<{ id: string; goal_id: string }>(
+            "select id, goal_id from source_spaces where id = $1",
+            [sourceSpaceId],
+          );
+          const space = spaceResult.rows[0];
+          if (!space) {
+            throw new StoreError("SOURCE_SPACE_NOT_FOUND", "Source Space not found or not visible.", 404, {
+              source_space_id: sourceSpaceId,
+            });
+          }
+          if (space.goal_id !== goalId) {
+            throw new StoreError(
+              "SOURCE_SPACE_GOAL_MISMATCH",
+              "source_space_id must reference a Source Space in the same Goal Space.",
+              422,
+              { source_space_id: sourceSpaceId, goal_id: goalId },
+            );
+          }
+
+          // The buildathon demo issues agent mandates only (doc 03 §2).
+          const subjectResult = await tx.query<{ id: string; principal_type: string }>(
+            "select id, principal_type from principals where id = $1",
+            [input.subject_principal_id],
+          );
+          const subject = subjectResult.rows[0];
+          if (!subject) {
+            throw new StoreError(
+              "PRINCIPAL_NOT_FOUND",
+              "Mandate subject principal not found or not visible.",
+              404,
+              { subject_principal_id: input.subject_principal_id },
+            );
+          }
+          if (subject.principal_type !== "agent") {
+            throw new StoreError(
+              "MANDATE_SUBJECT_MUST_BE_AGENT",
+              `Mandates are issued to agent principals only (current type: ${subject.principal_type}).`,
+              422,
+              { subject_principal_id: subject.id, principal_type: subject.principal_type },
+            );
+          }
+
+          const inserted = await tx.query<MandateRow>(
+            `insert into mandates (
+               organization_id, goal_id, source_space_id, subject_principal_id,
+               issued_by_principal_id, scope_json, allowed_operations, denied_operations,
+               allowed_models, allowed_tools, resource_limits, approval_gates, status,
+               expires_at
+             ) values ($1, $2, $3, $4, $5, $6::jsonb, $7, $8, $9, $10, $11::jsonb, $12::jsonb, 'active', $13)
+             returning *`,
+            [
+              goal.organization_id,
+              goalId,
+              sourceSpaceId,
+              input.subject_principal_id,
+              ctx.principalId,
+              JSON.stringify(input.scope_json ?? {}),
+              input.allowed_operations ?? [],
+              input.denied_operations ?? [],
+              input.allowed_models ?? [],
+              [],
+              JSON.stringify({}),
+              JSON.stringify([]),
+              input.expires_at ?? null,
+            ],
+          );
+          const row = inserted.rows[0];
+          if (!row) throw new Error("mandates insert returned no row");
+          const mandate = mapMandate(row);
+          const event = await insertEvent(tx, {
+            organizationId: goal.organization_id,
+            goalId,
+            sourceSpaceId,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "mandate.issued",
+            aggregateType: "mandate",
+            aggregateId: mandate.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              goal_id: goalId,
+              source_space_id: sourceSpaceId,
+              mandate_id: mandate.id,
+              subject_principal_id: mandate.subject_principal_id,
+              status: mandate.status,
+              simulated: false,
+            },
+          });
+          const result: CommandResult<MandateRecord> = { data: mandate, event };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async acknowledgeCoordinationRequest(
+      requestId: string,
+      ctx: CommandContext,
+    ): Promise<CommandResult<CoordinationRequestRecord>> {
+      return withDb("acknowledgeCoordinationRequest", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "coordination.acknowledge";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { requestId }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") {
+            return idem.response as CommandResult<CoordinationRequestRecord>;
+          }
+
+          const currentResult = await tx.query<CoordinationRequestRow>(
+            "select * from coordination_requests where id = $1",
+            [requestId],
+          );
+          const current = currentResult.rows[0];
+          if (!current) {
+            throw new StoreError(
+              "COORDINATION_REQUEST_NOT_FOUND",
+              "Coordination request not found or not visible.",
+              404,
+              { request_id: requestId },
+            );
+          }
+          if (current.state !== "open") {
+            throw new StoreError(
+              "COORDINATION_REQUEST_NOT_ACKNOWLEDGEABLE",
+              `Only an open request can be acknowledged (current: ${current.state}).`,
+              409,
+              { request_id: requestId, state: current.state },
+            );
+          }
+
+          // coordination_responses requires content: text or an artifact version. An
+          // acknowledgement carries neither client field, so the store records the
+          // constant acknowledgement line as the response row's text.
+          const responseResult = await tx.query<CoordinationResponseRow>(
+            `insert into coordination_responses (request_id, responder_principal_id, response_text, artifact_version_id)
+             values ($1, $2, $3, null)
+             returning *`,
+            [requestId, ctx.principalId, "Acknowledged."],
+          );
+          const responseRow = responseResult.rows[0];
+          if (!responseRow) throw new Error("coordination_responses insert returned no row");
+
+          const updatedResult = await tx.query<CoordinationRequestRow>(
+            `update coordination_requests
+                set state = 'acknowledged', acknowledged_at = now(), updated_at = now()
+              where id = $1
+              returning *`,
+            [requestId],
+          );
+          const updated = updatedResult.rows[0];
+          if (!updated) throw new Error("coordination_requests update returned no row");
+          const request = mapCoordinationRequest(updated);
+          const event = await insertEvent(tx, {
+            organizationId: current.organization_id,
+            goalId: current.goal_id,
+            sourceSpaceId: current.requester_space_id,
+            targetSpaceId: current.target_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "coordination_request.acknowledged",
+            aggregateType: "coordination_request",
+            aggregateId: requestId,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              request_id: requestId,
+              from_state: current.state,
+              to_state: request.state,
+              response_id: responseRow.id,
+              simulated: false,
+            },
+          });
+          const result: CommandResult<CoordinationRequestRecord> = { data: request, event };
+          await completeIdempotent(tx, idem.id, 200, result);
+          return result;
+        }),
+      );
+    },
+
+    async respondToCoordinationRequest(
+      requestId: string,
+      input: CoordinationRespondInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<CoordinationResponseRecord>> {
+      return withDb("respondToCoordinationRequest", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "coordination.respond";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { requestId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") {
+            return idem.response as CommandResult<CoordinationResponseRecord>;
+          }
+
+          const currentResult = await tx.query<CoordinationRequestRow>(
+            "select * from coordination_requests where id = $1",
+            [requestId],
+          );
+          const current = currentResult.rows[0];
+          if (!current) {
+            throw new StoreError(
+              "COORDINATION_REQUEST_NOT_FOUND",
+              "Coordination request not found or not visible.",
+              404,
+              { request_id: requestId },
+            );
+          }
+          const respondableStates = ["open", "acknowledged", "in_progress"];
+          if (!respondableStates.includes(current.state)) {
+            throw new StoreError(
+              "COORDINATION_REQUEST_NOT_RESPONDABLE",
+              `Only an open, acknowledged or in_progress request can be answered (current: ${current.state}).`,
+              409,
+              { request_id: requestId, state: current.state },
+            );
+          }
+
+          const responseResult = await tx.query<CoordinationResponseRow>(
+            `insert into coordination_responses (request_id, responder_principal_id, response_text, artifact_version_id)
+             values ($1, $2, $3, $4)
+             returning *`,
+            [
+              requestId,
+              ctx.principalId,
+              input.response_text ?? "",
+              input.artifact_version_id ?? null,
+            ],
+          );
+          const responseRow = responseResult.rows[0];
+          if (!responseRow) throw new Error("coordination_responses insert returned no row");
+
+          const resolve = input.resolve === true;
+          const updatedResult = await tx.query<CoordinationRequestRow>(
+            `update coordination_requests
+                set state = $2,
+                    acknowledged_at = coalesce(acknowledged_at, now()),
+                    resolved_at = case when $2 = 'resolved' then now() else resolved_at end,
+                    updated_at = now()
+              where id = $1
+              returning *`,
+            [requestId, resolve ? "resolved" : "in_progress"],
+          );
+          const updated = updatedResult.rows[0];
+          if (!updated) throw new Error("coordination_requests update returned no row");
+          const request = mapCoordinationRequest(updated);
+
+          const events: DomainEventRecord[] = [];
+          events.push(
+            await insertEvent(tx, {
+              organizationId: current.organization_id,
+              goalId: current.goal_id,
+              sourceSpaceId: current.requester_space_id,
+              targetSpaceId: current.target_space_id,
+              actorPrincipalId: ctx.principalId,
+              actorType: "human",
+              eventType: "coordination_request.responded",
+              aggregateType: "coordination_request",
+              aggregateId: requestId,
+              traceId: ctx.traceId,
+              idempotencyKey: ctx.idempotencyKey,
+              data: {
+                request_id: requestId,
+                from_state: current.state,
+                to_state: request.state,
+                response_id: responseRow.id,
+                responder_principal_id: ctx.principalId,
+                resolved: resolve,
+                simulated: false,
+              },
+            }),
+          );
+
+          // Resolving satisfies pending coordination_request dependencies and unblocks
+          // dependent tasks that have no remaining pending required dependency (doc 05 §8).
+          if (resolve) {
+            const satisfiedResult = await tx.query<{ id: string; dependent_task_id: string }>(
+              `update dependencies
+                  set state = 'satisfied', resolved_at = now(),
+                      resolution_reason = 'coordination request resolved',
+                      resolved_by_principal_id = $2
+                where goal_id = $1
+                  and prerequisite_type = 'coordination_request'
+                  and prerequisite_id = $3
+                  and state = 'pending'
+                returning id, dependent_task_id`,
+              [current.goal_id, ctx.principalId, requestId],
+            );
+            const satisfied = satisfiedResult.rows;
+            const dependentTaskIds = [
+              ...new Set(satisfied.map((row) => row.dependent_task_id)),
+            ];
+            const unblockedTasks: Array<{ task: TaskRow; dependencyIds: string[] }> = [];
+            for (const dependentTaskId of dependentTaskIds) {
+              const remainingResult = await tx.query<{ count: number }>(
+                `select count(*)::int as count from dependencies
+                  where dependent_task_id = $1 and dependency_kind = 'required' and state = 'pending'`,
+                [dependentTaskId],
+              );
+              if ((remainingResult.rows[0]?.count ?? 0) > 0) continue;
+              const unblockedResult = await tx.query<TaskRow>(
+                `update tasks
+                    set status = 'ready', updated_at = now()
+                  where id = $1 and status = 'blocked'
+                  returning *`,
+                [dependentTaskId],
+              );
+              const unblockedTask = unblockedResult.rows[0];
+              if (!unblockedTask) continue;
+              unblockedTasks.push({
+                task: unblockedTask,
+                dependencyIds: satisfied
+                  .filter((row) => row.dependent_task_id === dependentTaskId)
+                  .map((row) => row.id),
+              });
+            }
+            // Causal ledger order: the request resolves first, then the effects it had on
+            // the dependent tasks (task.unblocked events carry the satisfied dep ids).
+            events.push(
+              await insertEvent(tx, {
+                organizationId: current.organization_id,
+                goalId: current.goal_id,
+                sourceSpaceId: current.requester_space_id,
+                targetSpaceId: current.target_space_id,
+                actorPrincipalId: ctx.principalId,
+                actorType: "human",
+                eventType: "coordination_request.resolved",
+                aggregateType: "coordination_request",
+                aggregateId: requestId,
+                traceId: ctx.traceId,
+                idempotencyKey: ctx.idempotencyKey,
+                data: {
+                  request_id: requestId,
+                  from_state: current.state,
+                  to_state: request.state,
+                  resolved_at: request.resolved_at,
+                  satisfied_dependency_count: satisfied.length,
+                  unblocked_task_ids: unblockedTasks.map((entry) => entry.task.id),
+                  simulated: false,
+                },
+              }),
+            );
+            for (const { task: unblockedTask, dependencyIds } of unblockedTasks) {
+              events.push(
+                await insertEvent(tx, {
+                  organizationId: unblockedTask.organization_id,
+                  goalId: unblockedTask.goal_id,
+                  sourceSpaceId: unblockedTask.source_space_id,
+                  actorPrincipalId: ctx.principalId,
+                  actorType: "human",
+                  eventType: "task.unblocked",
+                  aggregateType: "task",
+                  aggregateId: unblockedTask.id,
+                  traceId: ctx.traceId,
+                  idempotencyKey: ctx.idempotencyKey,
+                  data: {
+                    goal_id: unblockedTask.goal_id,
+                    source_space_id: unblockedTask.source_space_id,
+                    task_id: unblockedTask.id,
+                    from_status: "blocked",
+                    to_status: "ready",
+                    satisfied_dependency_ids: dependencyIds,
+                    simulated: false,
+                  },
+                }),
+              );
+            }
+          }
+
+          const response = mapCoordinationResponse(responseRow, "response");
+          const primary = events[0];
+          if (!primary) throw new Error("respondToCoordinationRequest recorded no events");
+          const result: CommandResult<CoordinationResponseRecord> = { data: response, event: primary };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async declineCoordinationRequest(
+      requestId: string,
+      input: CoordinationDeclineInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<CoordinationRequestRecord>> {
+      return withDb("declineCoordinationRequest", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "coordination.decline";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { requestId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") {
+            return idem.response as CommandResult<CoordinationRequestRecord>;
+          }
+
+          const currentResult = await tx.query<CoordinationRequestRow>(
+            "select * from coordination_requests where id = $1",
+            [requestId],
+          );
+          const current = currentResult.rows[0];
+          if (!current) {
+            throw new StoreError(
+              "COORDINATION_REQUEST_NOT_FOUND",
+              "Coordination request not found or not visible.",
+              404,
+              { request_id: requestId },
+            );
+          }
+          const declinableStates = ["open", "acknowledged", "in_progress"];
+          if (!declinableStates.includes(current.state)) {
+            throw new StoreError(
+              "COORDINATION_REQUEST_NOT_DECLINABLE",
+              `Only an open, acknowledged or in_progress request can be declined (current: ${current.state}).`,
+              409,
+              { request_id: requestId, state: current.state },
+            );
+          }
+
+          const responseResult = await tx.query<CoordinationResponseRow>(
+            `insert into coordination_responses (request_id, responder_principal_id, response_text, artifact_version_id)
+             values ($1, $2, $3, null)
+             returning *`,
+            [requestId, ctx.principalId, input.reason],
+          );
+          if (!responseResult.rows[0]) throw new Error("coordination_responses insert returned no row");
+
+          const updatedResult = await tx.query<CoordinationRequestRow>(
+            `update coordination_requests
+                set state = 'declined', updated_at = now()
+              where id = $1
+              returning *`,
+            [requestId],
+          );
+          const updated = updatedResult.rows[0];
+          if (!updated) throw new Error("coordination_requests update returned no row");
+          const request = mapCoordinationRequest(updated);
+          const event = await insertEvent(tx, {
+            organizationId: current.organization_id,
+            goalId: current.goal_id,
+            sourceSpaceId: current.requester_space_id,
+            targetSpaceId: current.target_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "coordination_request.declined",
+            aggregateType: "coordination_request",
+            aggregateId: requestId,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              request_id: requestId,
+              from_state: current.state,
+              to_state: request.state,
+              response_id: responseResult.rows[0].id,
+              reason: input.reason,
+              simulated: false,
+            },
+          });
+          const result: CommandResult<CoordinationRequestRecord> = { data: request, event };
+          await completeIdempotent(tx, idem.id, 200, result);
+          return result;
+        }),
+      );
+    },
+
     async listEvents(goalId: string, after: number, limit: number): Promise<EventPage> {
       return withDb("listEvents", (db) =>
         db.transaction(async (tx) => {
@@ -857,18 +2210,189 @@ function buildLiveStore(resolveDb: () => DbClient): SpaceCoordStore {
             "select * from coordination_requests where goal_id = $1 order by created_at asc, id asc",
             [goalId],
           );
+          const tasksResult = await tx.query<TaskRow>(
+            "select * from tasks where goal_id = $1 order by created_at asc, id asc",
+            [goalId],
+          );
+          const dependenciesResult = await tx.query<DependencyRow>(
+            "select * from dependencies where goal_id = $1 order by created_at asc, id asc",
+            [goalId],
+          );
           const cursorResult = await tx.query<{ max_seq: number | string | bigint | null }>(
             "select max(event_seq) as max_seq from domain_events where goal_id = $1",
             [goalId],
           );
           const maxSeq = cursorResult.rows[0]?.max_seq;
+
+          // acknowledgement_latency: median seconds from request creation to first valid
+          // acknowledgement (docs/product-definitions.md §6).
+          const ackLatencyResult = await tx.query<{
+            median_seconds: string | number | null;
+            sample_size: number;
+            freshness: Date | string | null;
+          }>(
+            `select percentile_cont(0.5) within group (order by extract(epoch from (acknowledged_at - created_at))) as median_seconds,
+                    count(*)::int as sample_size,
+                    max(acknowledged_at) as freshness
+               from coordination_requests
+              where goal_id = $1 and acknowledged_at is not null`,
+            [goalId],
+          );
+          const ackLatency = ackLatencyResult.rows[0];
+          const acknowledgementLatency: MetricView =
+            ackLatency && ackLatency.sample_size > 0 && ackLatency.median_seconds !== null
+              ? {
+                  definition: NO_DATA_DEFINITIONS.acknowledgement_latency,
+                  value_seconds: roundSeconds(ackLatency.median_seconds),
+                  sample_size: ackLatency.sample_size,
+                  denominator: ackLatency.sample_size,
+                  freshness:
+                    ackLatency.freshness === null || ackLatency.freshness === undefined
+                      ? null
+                      : iso(ackLatency.freshness),
+                  state: "measured",
+                }
+              : noDataMetric(NO_DATA_DEFINITIONS.acknowledgement_latency);
+
+          // blocked_duration: median seconds a task remains blocked by an unresolved
+          // required dependency, measured from that task's newest pending required
+          // dependency (a live gauge, so now() is the honest reference point).
+          const blockedResult = await tx.query<{
+            median_seconds: string | number | null;
+            sample_size: number;
+            freshness: Date | string | null;
+          }>(
+            `with pending as (
+               select d.dependent_task_id, max(d.created_at) as since
+                 from dependencies d
+                 join tasks t on t.id = d.dependent_task_id
+                where d.goal_id = $1
+                  and d.dependency_kind = 'required'
+                  and d.state = 'pending'
+                  and t.status = 'blocked'
+                group by d.dependent_task_id
+             )
+             select percentile_cont(0.5) within group (order by extract(epoch from (now() - since))) as median_seconds,
+                    count(*)::int as sample_size,
+                    max(since) as freshness
+               from pending`,
+            [goalId],
+          );
+          const blocked = blockedResult.rows[0];
+          const blockedDuration: MetricView =
+            blocked && blocked.sample_size > 0 && blocked.median_seconds !== null
+              ? {
+                  definition: NO_DATA_DEFINITIONS.blocked_duration,
+                  value_seconds: roundSeconds(blocked.median_seconds),
+                  sample_size: blocked.sample_size,
+                  denominator: blocked.sample_size,
+                  freshness:
+                    blocked.freshness === null || blocked.freshness === undefined
+                      ? null
+                      : iso(blocked.freshness),
+                  state: "measured",
+                }
+              : noDataMetric(NO_DATA_DEFINITIONS.blocked_duration);
+
+          // evidence_completeness: required criteria with valid mapped evidence ÷ total
+          // required criteria. Valid = criterion exists in the rubric AND a document_pages
+          // row exists for the cited (document, page) AND the quote occurs verbatim on
+          // that page — the same deterministic validators the verification run uses.
+          const evidenceResult = await tx.query<{
+            criterion_id: string;
+            document_id: string | null;
+            page_number: number | null;
+            quote_text: string | null;
+            created_at: Date | string;
+          }>(
+            `select e.criterion_id, e.document_id, e.page_number, e.quote_text, e.created_at
+               from evidence e
+               join artifact_versions av on av.id = e.artifact_version_id
+               join artifacts a on a.id = av.artifact_id
+              where a.goal_id = $1
+              order by e.created_at asc, e.id asc`,
+            [goalId],
+          );
+          const evidenceRows = evidenceResult.rows;
+          let evidenceCompleteness = noDataMetric(NO_DATA_DEFINITIONS.evidence_completeness);
+          if (evidenceRows.length > 0) {
+            const rubric = goal.definition_of_done.map((criterion) => ({
+              id: criterion.id,
+              title: criterion.title,
+              required: criterion.mandatory,
+            }));
+            const documentIds = [
+              ...new Set(
+                evidenceRows
+                  .map((row) => row.document_id)
+                  .filter((id): id is string => id !== null),
+              ),
+            ];
+            const pageTexts = new Map<string, string>();
+            if (documentIds.length > 0) {
+              const pagesResult = await tx.query<{
+                document_id: string;
+                page_number: number;
+                extracted_text: string;
+              }>(
+                "select document_id, page_number, extracted_text from document_pages where document_id = any($1)",
+                [documentIds],
+              );
+              for (const page of pagesResult.rows) {
+                pageTexts.set(`${page.document_id}:${page.page_number}`, page.extracted_text);
+              }
+            }
+            const rubricIds = new Set(rubric.map((criterion) => criterion.id));
+            const mapped = evidenceRows.map((row) => ({
+              criterion_id: row.criterion_id,
+              valid:
+                rubricIds.has(row.criterion_id) &&
+                row.document_id !== null &&
+                row.page_number !== null &&
+                typeof row.quote_text === "string" &&
+                checkQuoteVerbatim({
+                  quote_text: row.quote_text,
+                  page_text: pageTexts.get(`${row.document_id}:${row.page_number}`) ?? "",
+                }).passed,
+            }));
+            const completeness = computeEvidenceCompleteness({
+              rubric,
+              evidence: mapped,
+              computed_at: new Date().toISOString(),
+            });
+            const requiredIds = new Set(
+              rubric.filter((criterion) => criterion.required).map((criterion) => criterion.id),
+            );
+            const sampleSize = new Set(
+              mapped
+                .filter((item) => requiredIds.has(item.criterion_id))
+                .map((item) => item.criterion_id),
+            ).size;
+            const freshest = evidenceRows.reduce<Date | string | null>(
+              (newest, row) => (newest === null || row.created_at > newest ? row.created_at : newest),
+              null,
+            );
+            evidenceCompleteness =
+              completeness.denominator > 0
+                ? {
+                    definition: NO_DATA_DEFINITIONS.evidence_completeness,
+                    // Ratio metric: the UI renders `${value_seconds}/${denominator}`.
+                    value_seconds: completeness.numerator,
+                    sample_size: sampleSize,
+                    denominator: completeness.denominator,
+                    freshness: freshest === null ? null : iso(freshest),
+                    state: "measured",
+                  }
+                : noDataMetric(NO_DATA_DEFINITIONS.evidence_completeness);
+          }
+
           return {
             goal_id: goalId,
             generated_at: new Date().toISOString(),
             backend: "supabase",
             simulated: false,
             note:
-              "LIVE — projection computed from Postgres records. Tasks, dependencies, executions and evidence are not exposed in this projection yet; every metric reports state=no_data rather than a fabricated value.",
+              "LIVE — projection computed from Postgres records (backend supabase, simulated: false): source spaces, coordination requests, tasks and dependencies, plus three metrics (acknowledgement latency, blocked duration, evidence completeness) measured from stored coordination, dependency and evidence rows. Every metric reports state=no_data rather than a fabricated value when no sample exists.",
             goal: {
               id: goal.id,
               title: goal.title,
@@ -877,16 +2401,35 @@ function buildLiveStore(resolveDb: () => DbClient): SpaceCoordStore {
             },
             topology: {
               source_spaces: spacesResult.rows.map(mapSourceSpace),
-              tasks: [],
-              dependencies: [],
+              tasks: tasksResult.rows.map((row) => ({
+                id: row.id,
+                source_space_id: row.source_space_id,
+                title: row.title,
+                description: row.description,
+                status: row.status,
+                priority: row.priority,
+                mandate_id: row.mandate_id,
+                created_at: iso(row.created_at),
+                updated_at: iso(row.updated_at),
+              })),
+              dependencies: dependenciesResult.rows.map((row) => ({
+                id: row.id,
+                dependent_task_id: row.dependent_task_id,
+                prerequisite_type: row.prerequisite_type,
+                prerequisite_id: row.prerequisite_id,
+                dependency_kind: row.dependency_kind,
+                state: row.state,
+                created_at: iso(row.created_at),
+                resolved_at: row.resolved_at === null ? null : iso(row.resolved_at),
+              })),
             },
             coordination: {
               requests: requestsResult.rows.map(mapCoordinationRequest),
             },
             metrics: {
-              acknowledgement_latency: noDataMetric(NO_DATA_DEFINITIONS.acknowledgement_latency),
-              blocked_duration: noDataMetric(NO_DATA_DEFINITIONS.blocked_duration),
-              evidence_completeness: noDataMetric(NO_DATA_DEFINITIONS.evidence_completeness),
+              acknowledgement_latency: acknowledgementLatency,
+              blocked_duration: blockedDuration,
+              evidence_completeness: evidenceCompleteness,
             },
             event_cursor: maxSeq === null || maxSeq === undefined ? null : Number(maxSeq),
           };
@@ -1199,6 +2742,925 @@ function buildLiveStore(resolveDb: () => DbClient): SpaceCoordStore {
             });
           }
           return selectDocumentById(tx, documentId);
+        }),
+      );
+    },
+
+    async submitArtifactVersion(
+      versionId: string,
+      ctx: CommandContext,
+    ): Promise<CommandResult<ArtifactVersionRecord>> {
+      return withDb("submitArtifactVersion", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "artifact.submit";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { versionId }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") return idem.response as CommandResult<ArtifactVersionRecord>;
+
+          const currentResult = await tx.query<ArtifactVersionRow>(
+            "select * from artifact_versions where id = $1",
+            [versionId],
+          );
+          const current = currentResult.rows[0];
+          if (!current) {
+            throw new StoreError(
+              "ARTIFACT_VERSION_NOT_FOUND",
+              "Artifact version not found or not visible.",
+              404,
+              { artifact_version_id: versionId },
+            );
+          }
+          if (current.status !== "draft") {
+            throw new StoreError(
+              "ARTIFACT_VERSION_NOT_SUBMITTABLE",
+              `Only a draft version can be submitted (current: ${current.status}).`,
+              409,
+              { artifact_version_id: versionId, current_status: current.status },
+            );
+          }
+
+          // Status-only transition: protect_submitted_artifact_version allows the status
+          // column (and submitted_at) to change, never the content fields.
+          const updatedResult = await tx.query<ArtifactVersionRow>(
+            `update artifact_versions
+                set status = 'submitted', submitted_at = now()
+              where id = $1 and status = 'draft'
+              returning *`,
+            [versionId],
+          );
+          const updated = updatedResult.rows[0];
+          if (!updated) {
+            throw new StoreError(
+              "ARTIFACT_VERSION_NOT_SUBMITTABLE",
+              "Only a draft version can be submitted.",
+              409,
+              { artifact_version_id: versionId },
+            );
+          }
+          const version = mapArtifactVersion(updated);
+          const artifactResult = await tx.query<ArtifactRow>(
+            "select * from artifacts where id = $1",
+            [version.artifact_id],
+          );
+          const artifact = artifactResult.rows[0];
+          if (!artifact) throw new Error("artifact row missing for artifact version");
+          const event = await insertEvent(tx, {
+            organizationId: artifact.organization_id,
+            goalId: artifact.goal_id,
+            sourceSpaceId: artifact.source_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "artifact_version.submitted",
+            aggregateType: "artifact_version",
+            aggregateId: version.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              version_id: version.id,
+              artifact_id: version.artifact_id,
+              version_number: version.version_number,
+              status: version.status,
+              submitted_at: version.submitted_at,
+              simulated: false,
+            },
+          });
+          const result: CommandResult<ArtifactVersionRecord> = { data: version, event };
+          await completeIdempotent(tx, idem.id, 200, result);
+          return result;
+        }),
+      );
+    },
+
+    async getTask(
+      goalId: string,
+      sourceSpaceId: string,
+      taskId: string,
+    ): Promise<TaskRecord | null> {
+      return withDb("getTask", async (db) => {
+        const result = await db.query<TaskRow>(
+          "select * from tasks where id = $1 and goal_id = $2 and source_space_id = $3",
+          [taskId, goalId, sourceSpaceId],
+        );
+        const row = result.rows[0];
+        return row ? mapTask(row) : null;
+      });
+    },
+
+    async getMandate(mandateId: string): Promise<MandateRecord | null> {
+      return withDb("getMandate", async (db) => {
+        const result = await db.query<MandateRow>("select * from mandates where id = $1", [
+          mandateId,
+        ]);
+        const row = result.rows[0];
+        return row ? mapMandate(row) : null;
+      });
+    },
+
+    async createExecution(
+      input: CreateExecutionInput,
+      ctx: CommandContext,
+    ): Promise<ExecutionCommandResult<ExecutionRecord>> {
+      return withDb("createExecution", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "execution.create";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, input),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") {
+            return idem.response as ExecutionCommandResult<ExecutionRecord>;
+          }
+
+          // Execution requires the task and its mandate to live in the same Source Space
+          // (executions_task_space_fk / executions_mandate_space_fk back this in SQL).
+          const taskResult = await tx.query<TaskRow>("select * from tasks where id = $1", [
+            input.task_id,
+          ]);
+          const task = taskResult.rows[0];
+          if (!task) {
+            throw new StoreError("TASK_NOT_FOUND", "Task not found or not visible.", 404, {
+              task_id: input.task_id,
+            });
+          }
+          const mandateResult = await tx.query<MandateRow>(
+            "select * from mandates where id = $1",
+            [input.mandate_id],
+          );
+          const mandate = mandateResult.rows[0];
+          if (!mandate) {
+            throw new StoreError("MANDATE_NOT_FOUND", "Mandate not found or not visible.", 404, {
+              mandate_id: input.mandate_id,
+            });
+          }
+          if (mandate.source_space_id !== task.source_space_id) {
+            throw new StoreError(
+              "MANDATE_SCOPE_DENIED",
+              "The mandate is not scoped to this Source Space.",
+              422,
+              { mandate_id: mandate.id, task_id: task.id, source_space_id: task.source_space_id },
+            );
+          }
+
+          const inserted = await tx.query<ExecutionRow>(
+            `insert into executions (
+               organization_id, goal_id, source_space_id, task_id, principal_id, mandate_id,
+               provider, model, status, trace_id, started_at
+             ) values ($1, $2, $3, $4, $5, $6, $7, $8, 'running', $9, now())
+             returning *`,
+            [
+              task.organization_id,
+              task.goal_id,
+              task.source_space_id,
+              task.id,
+              input.agent_principal_id,
+              mandate.id,
+              input.provider,
+              input.model,
+              ctx.traceId,
+            ],
+          );
+          const row = inserted.rows[0];
+          if (!row) throw new Error("executions insert returned no row");
+          const execution = mapExecution(row, null, input.execution_mode);
+          const events: DomainEventRecord[] = [
+            await insertEvent(tx, {
+              organizationId: execution.organization_id,
+              goalId: execution.goal_id,
+              sourceSpaceId: execution.source_space_id,
+              actorPrincipalId: ctx.principalId,
+              actorType: "human",
+              eventType: "execution.created",
+              aggregateType: "execution",
+              aggregateId: execution.id,
+              traceId: ctx.traceId,
+              idempotencyKey: ctx.idempotencyKey,
+              data: {
+                execution_id: execution.id,
+                task_id: execution.task_id,
+                mandate_id: execution.mandate_id,
+                agent_principal_id: execution.principal_id,
+                provider: execution.provider,
+                model: execution.model,
+                execution_mode: execution.execution_mode,
+                status: execution.status,
+                simulated: false,
+              },
+            }),
+            await insertEvent(tx, {
+              organizationId: execution.organization_id,
+              goalId: execution.goal_id,
+              sourceSpaceId: execution.source_space_id,
+              actorPrincipalId: ctx.principalId,
+              actorType: "human",
+              eventType: "execution.started",
+              aggregateType: "execution",
+              aggregateId: execution.id,
+              traceId: ctx.traceId,
+              idempotencyKey: ctx.idempotencyKey,
+              data: {
+                execution_id: execution.id,
+                started_at: execution.started_at,
+                status: execution.status,
+                simulated: false,
+              },
+            }),
+          ];
+          const result: ExecutionCommandResult<ExecutionRecord> = { data: execution, events };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async completeExecutionWithDraftVersion(
+      executionId: string,
+      input: ExecutionCompletionInput,
+      ctx: CommandContext,
+    ): Promise<
+      ExecutionCommandResult<{
+        execution: ExecutionRecord;
+        artifact_version: ArtifactVersionRecord;
+        evidence: EvidenceRecord[];
+      }>
+    > {
+      type CompletionResult = ExecutionCommandResult<{
+        execution: ExecutionRecord;
+        artifact_version: ArtifactVersionRecord;
+        evidence: EvidenceRecord[];
+      }>;
+      return withDb("completeExecutionWithDraftVersion", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "execution.complete";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { executionId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") return idem.response as CompletionResult;
+
+          const executionResult = await tx.query<ExecutionRow>(
+            "select * from executions where id = $1 for update",
+            [executionId],
+          );
+          const executionRow = executionResult.rows[0];
+          if (!executionRow) {
+            throw new StoreError("EXECUTION_NOT_FOUND", "Execution not found or not visible.", 404, {
+              execution_id: executionId,
+            });
+          }
+          if (executionRow.status !== "running") {
+            throw new StoreError(
+              "EXECUTION_STATE_INVALID",
+              `Execution status is "${executionRow.status}"; only a running execution can be completed.`,
+              409,
+              { execution_id: executionId, status: executionRow.status },
+            );
+          }
+
+          const events: DomainEventRecord[] = [];
+
+          // Reuse the task's artifact of the same type; append the next version number
+          // (unique (artifact_id, version_number), migration 001). `for update` serializes
+          // concurrent completions so the numbering cannot race.
+          const existingArtifactResult = await tx.query<ArtifactRow>(
+            `select * from artifacts
+              where task_id = $1 and artifact_type = $2
+              order by created_at asc, id asc
+              limit 1
+              for update`,
+            [executionRow.task_id, input.artifact.artifact_type],
+          );
+          let artifactRow = existingArtifactResult.rows[0];
+          if (!artifactRow) {
+            const insertedArtifact = await tx.query<ArtifactRow>(
+              `insert into artifacts (
+                 organization_id, goal_id, source_space_id, task_id, name, artifact_type,
+                 current_version_number, created_by_principal_id
+               ) values ($1, $2, $3, $4, $5, $6, 0, $7)
+               returning *`,
+              [
+                executionRow.organization_id,
+                executionRow.goal_id,
+                executionRow.source_space_id,
+                executionRow.task_id,
+                input.artifact.name,
+                input.artifact.artifact_type,
+                ctx.principalId,
+              ],
+            );
+            artifactRow = insertedArtifact.rows[0];
+            if (!artifactRow) throw new Error("artifacts insert returned no row");
+            events.push(
+              await insertEvent(tx, {
+                organizationId: artifactRow.organization_id,
+                goalId: artifactRow.goal_id,
+                sourceSpaceId: artifactRow.source_space_id,
+                actorPrincipalId: ctx.principalId,
+                actorType: "human",
+                eventType: "artifact.created",
+                aggregateType: "artifact",
+                aggregateId: artifactRow.id,
+                traceId: ctx.traceId,
+                idempotencyKey: ctx.idempotencyKey,
+                data: {
+                  artifact_id: artifactRow.id,
+                  task_id: artifactRow.task_id,
+                  name: artifactRow.name,
+                  artifact_type: artifactRow.artifact_type,
+                  simulated: false,
+                },
+              }),
+            );
+          }
+
+          const versionNumber = artifactRow.current_version_number + 1;
+
+          // The draft content is stored through the same labelled storage seam the
+          // document pipeline uses; the JSON provenance block inside it (provider usage,
+          // served model, cost_usd) is therefore persisted verbatim — migration 001 has
+          // no executions cost column by design (docs/implementation/17 §4).
+          const storage = resolveDocumentStorage();
+          if (!storage) {
+            throw new StoreError(
+              "BACKEND_NOT_CONFIGURED",
+              "Artifact version content storage is not configured. Set the Supabase storage env vars or SPACECOORD_DOCUMENT_DIR, matching the document pipeline requirements.",
+              503,
+              { backend: "none" },
+            );
+          }
+          const objectPath = `goals/${executionRow.goal_id}/artifacts/${artifactRow.id}/v${versionNumber}.json`;
+          const storageKey =
+            storage.backend === "supabase"
+              ? `supabase:${getConfig().supabaseStorageBucket ?? "documents"}/${objectPath}`
+              : storage.backend === "local_disk"
+                ? `local-disk:${objectPath}`
+                : `mock-memory:${objectPath}`;
+          const contentBytes = new TextEncoder().encode(JSON.stringify(input.artifact.content));
+          try {
+            await storage.put(storageKey, contentBytes, input.artifact.content_type);
+          } catch {
+            throw new StoreError(
+              "BACKEND_UNAVAILABLE",
+              "Persisting the draft artifact version content failed.",
+              503,
+              { backend: storage.backend },
+            );
+          }
+
+          const insertedVersion = await tx.query<ArtifactVersionRow>(
+            `insert into artifact_versions (
+               artifact_id, version_number, content_type, storage_key, content_sha256,
+               created_by_principal_id, execution_id, status, source_refs
+             ) values ($1, $2, $3, $4, $5, $6, $7, 'draft', $8::jsonb)
+             returning *`,
+            [
+              artifactRow.id,
+              versionNumber,
+              input.artifact.content_type,
+              storageKey,
+              input.artifact.content_sha256,
+              ctx.principalId,
+              executionId,
+              JSON.stringify(input.artifact.source_refs ?? []),
+            ],
+          );
+          const versionRow = insertedVersion.rows[0];
+          if (!versionRow) throw new Error("artifact_versions insert returned no row");
+          const version = mapArtifactVersion(versionRow);
+          await tx.query(
+            `update artifacts
+                set current_version_number = $2, updated_at = now()
+              where id = $1`,
+            [artifactRow.id, versionNumber],
+          );
+          events.push(
+            await insertEvent(tx, {
+              organizationId: artifactRow.organization_id,
+              goalId: artifactRow.goal_id,
+              sourceSpaceId: artifactRow.source_space_id,
+              actorPrincipalId: ctx.principalId,
+              actorType: "human",
+              eventType: "artifact_version.created",
+              aggregateType: "artifact_version",
+              aggregateId: version.id,
+              traceId: ctx.traceId,
+              idempotencyKey: ctx.idempotencyKey,
+              data: {
+                artifact_version_id: version.id,
+                artifact_id: artifactRow.id,
+                version_number: version.version_number,
+                status: version.status,
+                execution_id: executionId,
+                content_sha256: version.content_sha256,
+                source_ref_count: version.source_refs.length,
+                simulated: false,
+              },
+            }),
+          );
+
+          // Candidate evidence rows are stored UNVALIDATED — migration 002 deliberately
+          // allows out-of-range pages so the verification run records them as FAILING
+          // (e.g. PAGE_OUT_OF_RANGE) instead of the write being lost (doc 17 §9).
+          const evidence: EvidenceRecord[] = [];
+          const evidenceIds: string[] = [];
+          for (const row of input.evidence) {
+            const insertedEvidence = await tx.query<EvidenceRow>(
+              `insert into evidence (
+                 artifact_version_id, criterion_id, evidence_type, document_id, page_number,
+                 quote_text, locator, created_by_principal_id
+               ) values ($1, $2, $3, $4, $5, $6, $7, $8)
+               returning *`,
+              [
+                version.id,
+                row.criterion_id,
+                row.evidence_type,
+                row.document_id,
+                row.page_number,
+                row.quote_text,
+                row.locator ?? null,
+                ctx.principalId,
+              ],
+            );
+            const evidenceRow = insertedEvidence.rows[0];
+            if (!evidenceRow) throw new Error("evidence insert returned no row");
+            evidence.push(mapEvidence(evidenceRow));
+            evidenceIds.push(evidenceRow.id);
+          }
+          events.push(
+            await insertEvent(tx, {
+              organizationId: artifactRow.organization_id,
+              goalId: artifactRow.goal_id,
+              sourceSpaceId: artifactRow.source_space_id,
+              actorPrincipalId: ctx.principalId,
+              actorType: "human",
+              eventType: "evidence.recorded",
+              aggregateType: "artifact_version",
+              aggregateId: version.id,
+              traceId: ctx.traceId,
+              idempotencyKey: ctx.idempotencyKey,
+              data: {
+                artifact_version_id: version.id,
+                evidence_ids: evidenceIds,
+                evidence_count: evidence.length,
+                evidence_status: "unvalidated",
+                simulated: false,
+              },
+            }),
+          );
+
+          const completedResult = await tx.query<ExecutionRow>(
+            `update executions
+                set status = 'completed', model = coalesce($2, model),
+                    provider_request_id = $3, input_tokens = $4, output_tokens = $5,
+                    duration_ms = $6, error_code = null, error_message_safe = null,
+                    finished_at = now()
+              where id = $1
+              returning *`,
+            [
+              executionId,
+              input.served_model ?? null,
+              input.provider_request_id,
+              input.input_tokens,
+              input.output_tokens,
+              input.duration_ms,
+            ],
+          );
+          const completedRow = completedResult.rows[0];
+          if (!completedRow) throw new Error("executions update returned no row");
+          const execution = mapExecution(completedRow, input.cost_usd);
+          events.push(
+            await insertEvent(tx, {
+              organizationId: execution.organization_id,
+              goalId: execution.goal_id,
+              sourceSpaceId: execution.source_space_id,
+              actorPrincipalId: ctx.principalId,
+              actorType: "human",
+              eventType: "execution.completed",
+              aggregateType: "execution",
+              aggregateId: execution.id,
+              traceId: ctx.traceId,
+              idempotencyKey: ctx.idempotencyKey,
+              data: {
+                execution_id: execution.id,
+                artifact_version_id: version.id,
+                provider_request_id: execution.provider_request_id,
+                served_model: input.served_model,
+                finish_reason: input.finish_reason,
+                input_tokens: execution.input_tokens,
+                output_tokens: execution.output_tokens,
+                cost_usd: execution.cost_usd,
+                duration_ms: execution.duration_ms,
+                status: execution.status,
+                simulated: false,
+              },
+            }),
+          );
+
+          const result: CompletionResult = {
+            data: { execution, artifact_version: version, evidence },
+            events,
+          };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async failExecution(
+      executionId: string,
+      input: ExecutionFailureInput,
+      ctx: CommandContext,
+    ): Promise<ExecutionCommandResult<ExecutionRecord>> {
+      return withDb("failExecution", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "execution.fail";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { executionId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") {
+            return idem.response as ExecutionCommandResult<ExecutionRecord>;
+          }
+
+          const currentResult = await tx.query<ExecutionRow>(
+            "select * from executions where id = $1 for update",
+            [executionId],
+          );
+          const current = currentResult.rows[0];
+          if (!current) {
+            throw new StoreError("EXECUTION_NOT_FOUND", "Execution not found or not visible.", 404, {
+              execution_id: executionId,
+            });
+          }
+          if (current.status !== "running") {
+            throw new StoreError(
+              "EXECUTION_STATE_INVALID",
+              `Execution status is "${current.status}"; only a running execution can fail.`,
+              409,
+              { execution_id: executionId, status: current.status },
+            );
+          }
+          const updatedResult = await tx.query<ExecutionRow>(
+            `update executions
+                set status = 'failed', error_code = $2, error_message_safe = $3,
+                    duration_ms = $4, finished_at = now()
+              where id = $1 and status = 'running'
+              returning *`,
+            [executionId, input.error_code, input.error_message_safe, input.duration_ms],
+          );
+          const row = updatedResult.rows[0];
+          if (!row) throw new Error("executions update returned no row");
+          const execution = mapExecution(row, null);
+          const event = await insertEvent(tx, {
+            organizationId: execution.organization_id,
+            goalId: execution.goal_id,
+            sourceSpaceId: execution.source_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "execution.failed",
+            aggregateType: "execution",
+            aggregateId: execution.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              execution_id: execution.id,
+              error_code: execution.error_code,
+              error_message_safe: execution.error_message_safe,
+              duration_ms: execution.duration_ms,
+              status: execution.status,
+              simulated: false,
+            },
+          });
+          const result: ExecutionCommandResult<ExecutionRecord> = {
+            data: execution,
+            events: [event],
+          };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async getArtifactVersionContext(versionId: string): Promise<ArtifactVersionContext | null> {
+      return withDb("getArtifactVersionContext", (db) =>
+        db.transaction(async (tx) => {
+          const versionResult = await tx.query<ArtifactVersionRow>(
+            "select * from artifact_versions where id = $1",
+            [versionId],
+          );
+          const versionRow = versionResult.rows[0];
+          if (!versionRow) return null;
+          const artifactResult = await tx.query<ArtifactRow>(
+            "select * from artifacts where id = $1",
+            [versionRow.artifact_id],
+          );
+          const artifactRow = artifactResult.rows[0];
+          if (!artifactRow) return null;
+          const goalResult = await tx.query<GoalRow>(
+            "select * from goal_spaces where id = $1",
+            [artifactRow.goal_id],
+          );
+          const goalRow = goalResult.rows[0];
+          if (!goalRow) return null;
+          const evidenceResult = await tx.query<EvidenceRow>(
+            `select * from evidence
+              where artifact_version_id = $1
+              order by created_at asc, id asc`,
+            [versionId],
+          );
+          const documentsResult = await tx.query<DocumentRow>(
+            `select d.*,
+                    (select count(*)::int from document_pages p where p.document_id = d.id) as page_count
+               from documents d
+              where d.goal_id = $1
+              order by d.created_at desc, d.id asc`,
+            [artifactRow.goal_id],
+          );
+          return {
+            version: mapArtifactVersion(versionRow),
+            artifact: mapArtifact(artifactRow),
+            goal: mapGoal(goalRow),
+            evidence: evidenceResult.rows.map(mapEvidence),
+            goal_documents: documentsResult.rows.map(mapDocument),
+          };
+        }),
+      );
+    },
+
+    async recordVerificationRun(
+      artifactVersionId: string,
+      input: VerificationRunInput,
+      ctx: CommandContext,
+    ): Promise<ExecutionCommandResult<VerificationRunRecord>> {
+      return withDb("recordVerificationRun", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "verification.run";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { artifactVersionId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") {
+            return idem.response as ExecutionCommandResult<VerificationRunRecord>;
+          }
+
+          const versionResult = await tx.query<ArtifactVersionRow>(
+            "select * from artifact_versions where id = $1",
+            [artifactVersionId],
+          );
+          const versionRow = versionResult.rows[0];
+          if (!versionRow) {
+            throw new StoreError(
+              "ARTIFACT_VERSION_NOT_FOUND",
+              "Artifact version not found or not visible.",
+              404,
+              { artifact_version_id: artifactVersionId },
+            );
+          }
+          if (Date.parse(input.completed_at) < Date.parse(input.started_at)) {
+            throw new StoreError(
+              "VALIDATION_FAILED",
+              "verification_runs requires completed_at >= started_at (migration 001).",
+              422,
+              { started_at: input.started_at, completed_at: input.completed_at },
+            );
+          }
+          const inserted = await tx.query<VerificationRunRow>(
+            `insert into verification_runs (
+               artifact_version_id, check_set_id, check_set_revision, result, findings,
+               started_at, completed_at, created_by_principal_id
+             ) values ($1, $2, $3, $4, $5::jsonb, $6, $7, $8)
+             returning *`,
+            [
+              artifactVersionId,
+              input.check_set_id,
+              input.check_set_revision,
+              input.result,
+              JSON.stringify(Array.isArray(input.findings) ? input.findings : []),
+              input.started_at,
+              input.completed_at,
+              ctx.principalId,
+            ],
+          );
+          const row = inserted.rows[0];
+          if (!row) throw new Error("verification_runs insert returned no row");
+          const run = mapVerificationRun(row);
+          const artifactResult = await tx.query<ArtifactRow>(
+            "select * from artifacts where id = $1",
+            [versionRow.artifact_id],
+          );
+          const artifactRow = artifactResult.rows[0];
+          if (!artifactRow) throw new Error("artifact row missing for artifact version");
+          const event = await insertEvent(tx, {
+            organizationId: artifactRow.organization_id,
+            goalId: artifactRow.goal_id,
+            sourceSpaceId: artifactRow.source_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "verification_run.recorded",
+            aggregateType: "verification_run",
+            aggregateId: run.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              verification_run_id: run.id,
+              artifact_version_id: run.artifact_version_id,
+              check_set_id: run.check_set_id,
+              check_set_revision: run.check_set_revision,
+              result: run.result,
+              findings_count: run.findings.length,
+              simulated: false,
+            },
+          });
+          const result: ExecutionCommandResult<VerificationRunRecord> = {
+            data: run,
+            events: [event],
+          };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async recordAcceptance(
+      artifactVersionId: string,
+      input: AcceptanceDecisionInput,
+      ctx: CommandContext,
+    ): Promise<
+      ExecutionCommandResult<{
+        acceptance: AcceptanceDecisionRecord;
+        artifact_version: ArtifactVersionRecord;
+      }>
+    > {
+      type AcceptanceResult = ExecutionCommandResult<{
+        acceptance: AcceptanceDecisionRecord;
+        artifact_version: ArtifactVersionRecord;
+      }>;
+      return withDb("recordAcceptance", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "acceptance.decide";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { artifactVersionId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") return idem.response as AcceptanceResult;
+
+          const versionResult = await tx.query<ArtifactVersionRow>(
+            "select * from artifact_versions where id = $1",
+            [artifactVersionId],
+          );
+          const versionRow = versionResult.rows[0];
+          if (!versionRow) {
+            throw new StoreError(
+              "ARTIFACT_VERSION_NOT_FOUND",
+              "Artifact version not found or not visible.",
+              404,
+              { artifact_version_id: artifactVersionId },
+            );
+          }
+          // Mirror of acceptance_decision_guard (migration 001): version state, run
+          // ownership, reviewer type. The route enforces these first; this store check is
+          // the second line, the trigger the third.
+          if (versionRow.status !== "submitted" && versionRow.status !== "under_review") {
+            throw new StoreError(
+              "ARTIFACT_VERSION_STATE_INVALID",
+              `Acceptance requires a submitted or under_review artifact version (current: ${versionRow.status}).`,
+              409,
+              { artifact_version_id: versionRow.id, current_status: versionRow.status },
+            );
+          }
+          if (input.verification_run_id !== undefined) {
+            const runResult = await tx.query<VerificationRunRow>(
+              "select * from verification_runs where id = $1",
+              [input.verification_run_id],
+            );
+            const run = runResult.rows[0];
+            if (!run || run.artifact_version_id !== versionRow.id) {
+              throw new StoreError(
+                "ACCEPTANCE_VERIFICATION_MISMATCH",
+                "Referenced verification run does not exist or belongs to a different artifact version.",
+                422,
+                {
+                  verification_run_id: input.verification_run_id,
+                  artifact_version_id: versionRow.id,
+                },
+              );
+            }
+          }
+          const reviewerResult = await tx.query<{ principal_type: string }>(
+            "select principal_type from principals where id = $1",
+            [ctx.principalId],
+          );
+          const reviewer = reviewerResult.rows[0];
+          if (!reviewer || reviewer.principal_type === "agent") {
+            throw new StoreError(
+              "ACCEPTANCE_REVIEWER_NOT_HUMAN",
+              "Acceptance must be recorded by a human or system policy principal, not an agent.",
+              403,
+              { reviewer_principal_id: ctx.principalId },
+            );
+          }
+          const artifactResult = await tx.query<ArtifactRow>(
+            "select * from artifacts where id = $1",
+            [versionRow.artifact_id],
+          );
+          const artifactRow = artifactResult.rows[0];
+          if (!artifactRow) throw new Error("artifact row missing for artifact version");
+          const goalResult = await tx.query<{ criteria_revision: string }>(
+            "select criteria_revision from goal_spaces where id = $1",
+            [artifactRow.goal_id],
+          );
+          const goalRow = goalResult.rows[0];
+          if (!goalRow) {
+            throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+              goal_id: artifactRow.goal_id,
+            });
+          }
+
+          const inserted = await tx.query<AcceptanceDecisionRow>(
+            `insert into acceptance_decisions (
+               artifact_version_id, decision, reviewer_principal_id, criteria_revision,
+               reason, verification_run_id
+             ) values ($1, $2, $3, $4, $5, $6)
+             returning *`,
+            [
+              versionRow.id,
+              input.decision,
+              ctx.principalId,
+              goalRow.criteria_revision,
+              input.reason,
+              input.verification_run_id ?? null,
+            ],
+          );
+          const decisionRow = inserted.rows[0];
+          if (!decisionRow) throw new Error("acceptance_decisions insert returned no row");
+          const acceptance = mapAcceptanceDecision(decisionRow);
+
+          // The decision advances the version status; only the status column changes,
+          // which protect_submitted_artifact_version allows.
+          const resultingStatus =
+            input.decision === "accepted"
+              ? "accepted"
+              : input.decision === "rejected"
+                ? "rejected"
+                : "revision_requested";
+          const updatedVersionResult = await tx.query<ArtifactVersionRow>(
+            `update artifact_versions
+                set status = $2
+              where id = $1
+              returning *`,
+            [versionRow.id, resultingStatus],
+          );
+          const updatedVersionRow = updatedVersionResult.rows[0];
+          if (!updatedVersionRow) throw new Error("artifact_versions update returned no row");
+          const version = mapArtifactVersion(updatedVersionRow);
+
+          const event = await insertEvent(tx, {
+            organizationId: artifactRow.organization_id,
+            goalId: artifactRow.goal_id,
+            sourceSpaceId: artifactRow.source_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "acceptance.decision.recorded",
+            aggregateType: "acceptance_decision",
+            aggregateId: acceptance.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              acceptance_decision_id: acceptance.id,
+              artifact_version_id: version.id,
+              decision: acceptance.decision,
+              reviewer_principal_id: acceptance.reviewer_principal_id,
+              criteria_revision: acceptance.criteria_revision,
+              verification_run_id: acceptance.verification_run_id,
+              resulting_version_status: version.status,
+              simulated: false,
+            },
+          });
+          const result: AcceptanceResult = {
+            data: { acceptance, artifact_version: version },
+            events: [event],
+          };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
         }),
       );
     },

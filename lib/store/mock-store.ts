@@ -9,9 +9,12 @@
  */
 
 import type {
+  ArtifactVersionRecord,
   CommandContext,
   CommandResult,
   CoordinationRequestRecord,
+  CoordinationResponseRecord,
+  DependencyRecord,
   DocumentCreateInput,
   DocumentExtractionStatus,
   DocumentExtractionUpdate,
@@ -20,23 +23,57 @@ import type {
   DomainEventRecord,
   EventPage,
   GoalRecord,
+  MandateRecord,
   MetricView,
   SourceSpaceRecord,
   SpaceCoordStore,
   SpaceViewProjection,
+  TaskRecord,
 } from "./types";
 import { StoreError } from "./types";
 import type {
+  CoordinationDeclineInput,
   CoordinationRequestCreateInput,
+  CoordinationRespondInput,
+  DependencyCreateInput,
   GoalCreateInput,
+  MandateCreateInput,
   SourceSpaceCreateInput,
+  TaskCreateInput,
 } from "../validation/schemas";
+import { MOCK_OWNER_PRINCIPAL_ID } from "../auth";
+import { hashOperationInput } from "../db/request-hash";
 import { storageBackendFromKey } from "../storage/keys";
+
+/**
+ * Fictional demo agent principal for mock mode (all demo data is labelled and simulated).
+ * There is no live counterpart constant yet: the live demo seed (scripts/) owns its own ids.
+ */
+const MOCK_AGENT_PRINCIPAL_ID = "00000000-0000-4000-8000-000000000003";
+
+interface MockPrincipal {
+  id: string;
+  principal_type: "human" | "agent" | "system";
+  display_name: string;
+}
+
+interface MockIdempotencyEntry {
+  operation: string;
+  requestHash: string;
+  response: unknown;
+}
 
 interface MockState {
   goals: Map<string, GoalRecord>;
   sourceSpaces: Map<string, SourceSpaceRecord>;
   coordinationRequests: Map<string, CoordinationRequestRecord>;
+  coordinationResponses: Map<string, CoordinationResponseRecord>;
+  tasks: Map<string, TaskRecord>;
+  dependencies: Map<string, DependencyRecord>;
+  mandates: Map<string, MandateRecord>;
+  /** Minimal fictional demo registry: enough for mandate subject checks, never memberships. */
+  principals: Map<string, MockPrincipal>;
+  idempotency: Map<string, MockIdempotencyEntry>;
   documents: Map<string, DocumentRecord>;
   documentPages: Map<string, DocumentPageRecord[]>;
   events: DomainEventRecord[];
@@ -53,14 +90,38 @@ function getState(): MockState {
       goals: new Map(),
       sourceSpaces: new Map(),
       coordinationRequests: new Map(),
+      coordinationResponses: new Map(),
+      tasks: new Map(),
+      dependencies: new Map(),
+      mandates: new Map(),
+      principals: new Map(),
+      idempotency: new Map(),
       documents: new Map(),
       documentPages: new Map(),
       events: [],
       eventSeq: 0,
     };
+    seedDemoPrincipals(state);
     holder[STATE_KEY] = state;
   }
   return state;
+}
+
+function seedDemoPrincipals(state: MockState): void {
+  // Two fictional, clearly-labelled demo principals: the mock-mode owner (lib/auth.ts)
+  // and one demo agent, so mandate subject existence/type checks behave like the live
+  // store. Memberships are deliberately NOT modelled — assignee membership
+  // (ASSIGNEE_NOT_MEMBER) cannot be simulated honestly in mock mode.
+  state.principals.set(MOCK_OWNER_PRINCIPAL_ID, {
+    id: MOCK_OWNER_PRINCIPAL_ID,
+    principal_type: "human",
+    display_name: "Simulated demo owner (mock mode)",
+  });
+  state.principals.set(MOCK_AGENT_PRINCIPAL_ID, {
+    id: MOCK_AGENT_PRINCIPAL_ID,
+    principal_type: "agent",
+    display_name: "Due Diligence Agent (fictional demo agent, mock mode)",
+  });
 }
 
 /** Clears the mock store. Exported for tests and for a local `Reset demo` in mock mode only. */
@@ -69,10 +130,17 @@ export function resetMockStore(): void {
   state.goals.clear();
   state.sourceSpaces.clear();
   state.coordinationRequests.clear();
+  state.coordinationResponses.clear();
+  state.tasks.clear();
+  state.dependencies.clear();
+  state.mandates.clear();
+  state.principals.clear();
+  state.idempotency.clear();
   state.documents.clear();
   state.documentPages.clear();
   state.events.length = 0;
   state.eventSeq = 0;
+  seedDemoPrincipals(state);
 }
 
 function nowIso(): string {
@@ -186,6 +254,90 @@ function noDataMetric(definition: string): MetricView {
 
 function clone<T>(value: T): T {
   return structuredClone(value);
+}
+
+function median(values: number[]): number | null {
+  if (values.length === 0) return null;
+  const sorted = [...values].sort((a, b) => a - b);
+  const middle = Math.floor(sorted.length / 2);
+  const upper = sorted[middle];
+  const lower = sorted[middle - 1];
+  if (sorted.length % 2 === 1) return upper ?? null;
+  if (upper === undefined || lower === undefined) return null;
+  return (lower + upper) / 2;
+}
+
+function roundSeconds(value: number): number {
+  return Math.round(value * 1000) / 1000;
+}
+
+function idempotencyKeyFor(ctx: CommandContext, operation: string): string | null {
+  if (!ctx.idempotencyKey) return null;
+  return `${ctx.principalId}|${operation}|${ctx.idempotencyKey}`;
+}
+
+function beginMockIdempotent(
+  state: MockState,
+  key: string | null,
+  operation: string,
+  requestHash: string,
+): { kind: "proceed" } | { kind: "replay"; response: unknown } {
+  if (!key) return { kind: "proceed" };
+  const existing = state.idempotency.get(key);
+  if (!existing) return { kind: "proceed" };
+  if (existing.operation !== operation || existing.requestHash !== requestHash) {
+    throw new StoreError(
+      "IDEMPOTENCY_KEY_REUSED",
+      "Idempotency-Key was already used with a different request body for this operation.",
+      409,
+      { operation },
+    );
+  }
+  return { kind: "replay", response: existing.response };
+}
+
+function completeMockIdempotent(
+  state: MockState,
+  key: string | null,
+  operation: string,
+  requestHash: string,
+  response: unknown,
+): void {
+  if (!key) return;
+  state.idempotency.set(key, { operation, requestHash, response: structuredClone(response) });
+}
+
+/**
+ * In-memory mirror of the dependency_integrity_guard cycle check (migration 001):
+ * a new required-task edge dependent→prerequisite closes a cycle when the prerequisite
+ * (transitively) already waits on the dependent.
+ */
+function wouldCreateTaskCycle(
+  state: MockState,
+  dependentTaskId: string,
+  prerequisiteTaskId: string,
+): boolean {
+  if (dependentTaskId === prerequisiteTaskId) return true;
+  const edges = new Map<string, string[]>();
+  for (const dependency of state.dependencies.values()) {
+    if (dependency.prerequisite_type !== "task") continue;
+    const list = edges.get(dependency.dependent_task_id) ?? [];
+    list.push(dependency.prerequisite_id);
+    edges.set(dependency.dependent_task_id, list);
+  }
+  const existing = edges.get(dependentTaskId) ?? [];
+  edges.set(dependentTaskId, [...existing, prerequisiteTaskId]);
+  const seen = new Set<string>();
+  const stack = [prerequisiteTaskId];
+  while (stack.length > 0) {
+    const current = stack.pop();
+    if (current === undefined) return false;
+    if (current === dependentTaskId) return true;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    for (const next of edges.get(current) ?? []) stack.push(next);
+  }
+  return false;
 }
 
 function createMockStore(): SpaceCoordStore {
@@ -371,6 +523,8 @@ function createMockStore(): SpaceCoordStore {
         trace_id: ctx.traceId,
         created_at: timestamp,
         updated_at: timestamp,
+        acknowledged_at: null,
+        resolved_at: null,
         simulated: true,
       };
       state.coordinationRequests.set(request.id, request);
@@ -393,6 +547,682 @@ function createMockStore(): SpaceCoordStore {
         },
       });
       return { data: clone(request), event: clone(event) };
+    },
+
+    async createTask(
+      goalId: string,
+      sourceSpaceId: string,
+      input: TaskCreateInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<TaskRecord>> {
+      const state = getState();
+      const operation = "task.create";
+      const idemKey = idempotencyKeyFor(ctx, operation);
+      const requestHash = hashOperationInput(operation, { goalId, sourceSpaceId, input });
+      const idem = beginMockIdempotent(state, idemKey, operation, requestHash);
+      if (idem.kind === "replay") {
+        return structuredClone(idem.response) as CommandResult<TaskRecord>;
+      }
+
+      const goal = state.goals.get(goalId);
+      if (!goal) {
+        throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+          goal_id: goalId,
+        });
+      }
+      const space = state.sourceSpaces.get(sourceSpaceId);
+      if (!space) {
+        throw new StoreError("SOURCE_SPACE_NOT_FOUND", "Source Space not found or not visible.", 404, {
+          source_space_id: sourceSpaceId,
+        });
+      }
+      if (space.goal_id !== goalId) {
+        throw new StoreError(
+          "SOURCE_SPACE_GOAL_MISMATCH",
+          "source_space_id must reference a Source Space in the same Goal Space.",
+          422,
+          { source_space_id: sourceSpaceId, goal_id: goalId },
+        );
+      }
+
+      if (input.mandate_id !== undefined && input.mandate_id !== null) {
+        const mandate = state.mandates.get(input.mandate_id);
+        if (!mandate) {
+          throw new StoreError("MANDATE_NOT_FOUND", "Mandate not found or not visible.", 404, {
+            mandate_id: input.mandate_id,
+          });
+        }
+        if (mandate.status !== "active") {
+          throw new StoreError(
+            "MANDATE_NOT_ACTIVE",
+            `Task execution requires an active mandate (current: ${mandate.status}).`,
+            422,
+            { mandate_id: mandate.id, status: mandate.status },
+          );
+        }
+        if (mandate.goal_id !== goalId || mandate.source_space_id !== sourceSpaceId) {
+          throw new StoreError(
+            "MANDATE_SCOPE_DENIED",
+            "The mandate is not scoped to this Source Space.",
+            422,
+            { mandate_id: mandate.id, source_space_id: sourceSpaceId },
+          );
+        }
+      }
+
+      const timestamp = nowIso();
+      const task: TaskRecord = {
+        id: crypto.randomUUID(),
+        organization_id: goal.organization_id,
+        goal_id: goalId,
+        source_space_id: sourceSpaceId,
+        title: input.title,
+        description: input.description ?? "",
+        assignee_principal_id: input.assignee_principal_id ?? null,
+        mandate_id: input.mandate_id ?? null,
+        acceptance_criteria: (input.acceptance_criteria ?? []).map((criterion) => ({
+          id: criterion.id,
+          title: criterion.title,
+          mandatory: criterion.mandatory,
+        })),
+        priority: input.priority ?? "normal",
+        status: "draft",
+        created_by_principal_id: ctx.principalId,
+        created_at: timestamp,
+        updated_at: timestamp,
+        simulated: true,
+      };
+      state.tasks.set(task.id, task);
+      const event = appendEvent(state, {
+        ctx,
+        goalId,
+        eventType: "task.created",
+        aggregateType: "task",
+        aggregateId: task.id,
+        sourceSpaceId,
+        data: {
+          goal_id: goalId,
+          source_space_id: sourceSpaceId,
+          task_id: task.id,
+          title: task.title,
+          status: task.status,
+          simulated: true,
+        },
+      });
+      const result: CommandResult<TaskRecord> = { data: clone(task), event: clone(event) };
+      completeMockIdempotent(state, idemKey, operation, requestHash, result);
+      return result;
+    },
+
+    async createDependency(
+      goalId: string,
+      input: DependencyCreateInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<DependencyRecord>> {
+      const state = getState();
+      const operation = "dependency.create";
+      const idemKey = idempotencyKeyFor(ctx, operation);
+      const requestHash = hashOperationInput(operation, { goalId, input });
+      const idem = beginMockIdempotent(state, idemKey, operation, requestHash);
+      if (idem.kind === "replay") {
+        return structuredClone(idem.response) as CommandResult<DependencyRecord>;
+      }
+
+      const goal = state.goals.get(goalId);
+      if (!goal) {
+        throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+          goal_id: goalId,
+        });
+      }
+      const dependent = [...state.tasks.values()].find(
+        (task) => task.id === input.dependent_task_id && task.goal_id === goalId,
+      );
+      if (!dependent) {
+        throw new StoreError("TASK_NOT_FOUND", "Dependent task not found in this Goal Space.", 404, {
+          dependent_task_id: input.dependent_task_id,
+          goal_id: goalId,
+        });
+      }
+
+      if (input.prerequisite_type === "task") {
+        const prereq = state.tasks.get(input.prerequisite_id);
+        if (!prereq) {
+          throw new StoreError("PREREQUISITE_NOT_FOUND", "Prerequisite task not found.", 404, {
+            prerequisite_id: input.prerequisite_id,
+          });
+        }
+        if (prereq.goal_id !== goalId) {
+          throw new StoreError(
+            "DEPENDENCY_SCOPE",
+            "A task prerequisite must belong to the same Goal Space.",
+            422,
+            { prerequisite_id: input.prerequisite_id, goal_id: goalId },
+          );
+        }
+      } else if (input.prerequisite_type === "coordination_request") {
+        const prereq = state.coordinationRequests.get(input.prerequisite_id);
+        if (!prereq || prereq.goal_id !== goalId) {
+          throw new StoreError(
+            "PREREQUISITE_NOT_FOUND",
+            "Prerequisite coordination request not found in this Goal Space.",
+            404,
+            { prerequisite_id: input.prerequisite_id },
+          );
+        }
+      } else if (input.prerequisite_type === "artifact_version") {
+        // The mock models no artifact versions, so this prerequisite can never exist here.
+        throw new StoreError("PREREQUISITE_NOT_FOUND", "Prerequisite artifact version not found.", 404, {
+          prerequisite_id: input.prerequisite_id,
+        });
+      } else {
+        // Ditto acceptance decisions.
+        throw new StoreError(
+          "PREREQUISITE_NOT_FOUND",
+          "Prerequisite acceptance decision not found.",
+          404,
+          { prerequisite_id: input.prerequisite_id },
+        );
+      }
+
+      if (
+        input.prerequisite_type === "task" &&
+        wouldCreateTaskCycle(state, input.dependent_task_id, input.prerequisite_id)
+      ) {
+        throw new StoreError(
+          "DEPENDENCY_CYCLE",
+          "The dependency would create a cycle in the required-dependency graph.",
+          422,
+          { dependent_task_id: input.dependent_task_id, prerequisite_id: input.prerequisite_id },
+        );
+      }
+
+      const timestamp = nowIso();
+      const dependency: DependencyRecord = {
+        id: crypto.randomUUID(),
+        organization_id: goal.organization_id,
+        goal_id: goalId,
+        dependent_task_id: input.dependent_task_id,
+        prerequisite_type: input.prerequisite_type,
+        prerequisite_id: input.prerequisite_id,
+        dependency_kind: input.dependency_kind ?? "required",
+        state: "pending",
+        created_by_principal_id: ctx.principalId,
+        resolution_reason: null,
+        resolved_by_principal_id: null,
+        created_at: timestamp,
+        resolved_at: null,
+        simulated: true,
+      };
+      state.dependencies.set(dependency.id, dependency);
+      const event = appendEvent(state, {
+        ctx,
+        goalId,
+        eventType: "dependency.created",
+        aggregateType: "dependency",
+        aggregateId: dependency.id,
+        sourceSpaceId: dependent.source_space_id,
+        data: {
+          goal_id: goalId,
+          dependency_id: dependency.id,
+          dependent_task_id: dependency.dependent_task_id,
+          prerequisite_type: dependency.prerequisite_type,
+          prerequisite_id: dependency.prerequisite_id,
+          dependency_kind: dependency.dependency_kind,
+          state: dependency.state,
+          simulated: true,
+        },
+      });
+
+      // A required pending dependency blocks the dependent task (doc 05 §8).
+      const blockableStatuses = ["draft", "ready", "in_progress"];
+      if (dependency.dependency_kind === "required" && blockableStatuses.includes(dependent.status)) {
+        const fromStatus = dependent.status;
+        dependent.status = "blocked";
+        dependent.updated_at = timestamp;
+        appendEvent(state, {
+          ctx,
+          goalId,
+          eventType: "task.blocked",
+          aggregateType: "task",
+          aggregateId: dependent.id,
+          sourceSpaceId: dependent.source_space_id,
+          data: {
+            goal_id: goalId,
+            source_space_id: dependent.source_space_id,
+            task_id: dependent.id,
+            dependency_id: dependency.id,
+            from_status: fromStatus,
+            to_status: "blocked",
+            simulated: true,
+          },
+        });
+      }
+
+      const result: CommandResult<DependencyRecord> = { data: clone(dependency), event: clone(event) };
+      completeMockIdempotent(state, idemKey, operation, requestHash, result);
+      return result;
+    },
+
+    async createMandate(
+      goalId: string,
+      sourceSpaceId: string,
+      input: MandateCreateInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<MandateRecord>> {
+      const state = getState();
+      const operation = "mandate.issue";
+      const idemKey = idempotencyKeyFor(ctx, operation);
+      const requestHash = hashOperationInput(operation, { goalId, sourceSpaceId, input });
+      const idem = beginMockIdempotent(state, idemKey, operation, requestHash);
+      if (idem.kind === "replay") {
+        return structuredClone(idem.response) as CommandResult<MandateRecord>;
+      }
+
+      const goal = state.goals.get(goalId);
+      if (!goal) {
+        throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+          goal_id: goalId,
+        });
+      }
+      const space = state.sourceSpaces.get(sourceSpaceId);
+      if (!space) {
+        throw new StoreError("SOURCE_SPACE_NOT_FOUND", "Source Space not found or not visible.", 404, {
+          source_space_id: sourceSpaceId,
+        });
+      }
+      if (space.goal_id !== goalId) {
+        throw new StoreError(
+          "SOURCE_SPACE_GOAL_MISMATCH",
+          "source_space_id must reference a Source Space in the same Goal Space.",
+          422,
+          { source_space_id: sourceSpaceId, goal_id: goalId },
+        );
+      }
+
+      // The buildathon demo issues agent mandates only (doc 03 §2); the mock checks the
+      // seeded fictional registry exactly like the live store checks `principals`.
+      const subject = state.principals.get(input.subject_principal_id);
+      if (!subject) {
+        throw new StoreError(
+          "PRINCIPAL_NOT_FOUND",
+          "Mandate subject principal not found or not visible.",
+          404,
+          { subject_principal_id: input.subject_principal_id },
+        );
+      }
+      if (subject.principal_type !== "agent") {
+        throw new StoreError(
+          "MANDATE_SUBJECT_MUST_BE_AGENT",
+          `Mandates are issued to agent principals only (current type: ${subject.principal_type}).`,
+          422,
+          { subject_principal_id: subject.id, principal_type: subject.principal_type },
+        );
+      }
+
+      const timestamp = nowIso();
+      const mandate: MandateRecord = {
+        id: crypto.randomUUID(),
+        organization_id: goal.organization_id,
+        goal_id: goalId,
+        source_space_id: sourceSpaceId,
+        subject_principal_id: input.subject_principal_id,
+        issued_by_principal_id: ctx.principalId,
+        scope_json: input.scope_json ?? {},
+        allowed_operations: input.allowed_operations ?? [],
+        denied_operations: input.denied_operations ?? [],
+        allowed_models: input.allowed_models ?? [],
+        allowed_tools: [],
+        resource_limits: {},
+        approval_gates: [],
+        status: "active",
+        issued_at: timestamp,
+        expires_at: input.expires_at ?? null,
+        simulated: true,
+      };
+      state.mandates.set(mandate.id, mandate);
+      const event = appendEvent(state, {
+        ctx,
+        goalId,
+        eventType: "mandate.issued",
+        aggregateType: "mandate",
+        aggregateId: mandate.id,
+        sourceSpaceId,
+        data: {
+          goal_id: goalId,
+          source_space_id: sourceSpaceId,
+          mandate_id: mandate.id,
+          subject_principal_id: mandate.subject_principal_id,
+          status: mandate.status,
+          simulated: true,
+        },
+      });
+      const result: CommandResult<MandateRecord> = { data: clone(mandate), event: clone(event) };
+      completeMockIdempotent(state, idemKey, operation, requestHash, result);
+      return result;
+    },
+
+    async acknowledgeCoordinationRequest(
+      requestId: string,
+      ctx: CommandContext,
+    ): Promise<CommandResult<CoordinationRequestRecord>> {
+      const state = getState();
+      const operation = "coordination.acknowledge";
+      const idemKey = idempotencyKeyFor(ctx, operation);
+      const requestHash = hashOperationInput(operation, { requestId });
+      const idem = beginMockIdempotent(state, idemKey, operation, requestHash);
+      if (idem.kind === "replay") {
+        return structuredClone(idem.response) as CommandResult<CoordinationRequestRecord>;
+      }
+
+      const current = state.coordinationRequests.get(requestId);
+      if (!current) {
+        throw new StoreError(
+          "COORDINATION_REQUEST_NOT_FOUND",
+          "Coordination request not found or not visible.",
+          404,
+          { request_id: requestId },
+        );
+      }
+      if (current.state !== "open") {
+        throw new StoreError(
+          "COORDINATION_REQUEST_NOT_ACKNOWLEDGEABLE",
+          `Only an open request can be acknowledged (current: ${current.state}).`,
+          409,
+          { request_id: requestId, state: current.state },
+        );
+      }
+
+      const timestamp = nowIso();
+      const response: CoordinationResponseRecord = {
+        id: crypto.randomUUID(),
+        request_id: requestId,
+        responder_principal_id: ctx.principalId,
+        response_kind: "acknowledgement",
+        response_text: "Acknowledged.",
+        artifact_version_id: null,
+        created_at: timestamp,
+        simulated: true,
+      };
+      state.coordinationResponses.set(response.id, response);
+      const fromState = current.state;
+      current.state = "acknowledged";
+      current.acknowledged_at = timestamp;
+      current.updated_at = timestamp;
+      const event = appendEvent(state, {
+        ctx,
+        goalId: current.goal_id,
+        eventType: "coordination_request.acknowledged",
+        aggregateType: "coordination_request",
+        aggregateId: requestId,
+        sourceSpaceId: current.requester_space_id,
+        targetSpaceId: current.target_space_id,
+        data: {
+          request_id: requestId,
+          from_state: fromState,
+          to_state: current.state,
+          response_id: response.id,
+          simulated: true,
+        },
+      });
+      const result: CommandResult<CoordinationRequestRecord> = {
+        data: clone(current),
+        event: clone(event),
+      };
+      completeMockIdempotent(state, idemKey, operation, requestHash, result);
+      return result;
+    },
+
+    async respondToCoordinationRequest(
+      requestId: string,
+      input: CoordinationRespondInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<CoordinationResponseRecord>> {
+      const state = getState();
+      const operation = "coordination.respond";
+      const idemKey = idempotencyKeyFor(ctx, operation);
+      const requestHash = hashOperationInput(operation, { requestId, input });
+      const idem = beginMockIdempotent(state, idemKey, operation, requestHash);
+      if (idem.kind === "replay") {
+        return structuredClone(idem.response) as CommandResult<CoordinationResponseRecord>;
+      }
+
+      const current = state.coordinationRequests.get(requestId);
+      if (!current) {
+        throw new StoreError(
+          "COORDINATION_REQUEST_NOT_FOUND",
+          "Coordination request not found or not visible.",
+          404,
+          { request_id: requestId },
+        );
+      }
+      const respondableStates = ["open", "acknowledged", "in_progress"];
+      if (!respondableStates.includes(current.state)) {
+        throw new StoreError(
+          "COORDINATION_REQUEST_NOT_RESPONDABLE",
+          `Only an open, acknowledged or in_progress request can be answered (current: ${current.state}).`,
+          409,
+          { request_id: requestId, state: current.state },
+        );
+      }
+
+      const timestamp = nowIso();
+      const response: CoordinationResponseRecord = {
+        id: crypto.randomUUID(),
+        request_id: requestId,
+        responder_principal_id: ctx.principalId,
+        response_kind: "response",
+        response_text: input.response_text ?? "",
+        artifact_version_id: input.artifact_version_id ?? null,
+        created_at: timestamp,
+        simulated: true,
+      };
+      state.coordinationResponses.set(response.id, response);
+
+      const fromState = current.state;
+      const resolve = input.resolve === true;
+      current.state = resolve ? "resolved" : "in_progress";
+      current.acknowledged_at = current.acknowledged_at ?? timestamp;
+      current.resolved_at = resolve ? timestamp : current.resolved_at;
+      current.updated_at = timestamp;
+
+      const events: DomainEventRecord[] = [
+        appendEvent(state, {
+          ctx,
+          goalId: current.goal_id,
+          eventType: "coordination_request.responded",
+          aggregateType: "coordination_request",
+          aggregateId: requestId,
+          sourceSpaceId: current.requester_space_id,
+          targetSpaceId: current.target_space_id,
+          data: {
+            request_id: requestId,
+            from_state: fromState,
+            to_state: current.state,
+            response_id: response.id,
+            responder_principal_id: ctx.principalId,
+            resolved: resolve,
+            simulated: true,
+          },
+        }),
+      ];
+
+      // Resolving satisfies pending coordination_request dependencies and unblocks
+      // dependent tasks with no remaining pending required dependency (doc 05 §8).
+      if (resolve) {
+        const satisfied = [...state.dependencies.values()].filter(
+          (dep) =>
+            dep.goal_id === current.goal_id &&
+            dep.prerequisite_type === "coordination_request" &&
+            dep.prerequisite_id === requestId &&
+            dep.state === "pending",
+        );
+        for (const dep of satisfied) {
+          dep.state = "satisfied";
+          dep.resolved_at = timestamp;
+          dep.resolution_reason = "coordination request resolved";
+          dep.resolved_by_principal_id = ctx.principalId;
+        }
+        const dependentTaskIds = [...new Set(satisfied.map((dep) => dep.dependent_task_id))];
+        const unblockedTasks: Array<{ task: TaskRecord; dependencyIds: string[] }> = [];
+        for (const dependentTaskId of dependentTaskIds) {
+          const hasPendingRequired = [...state.dependencies.values()].some(
+            (dep) =>
+              dep.dependent_task_id === dependentTaskId &&
+              dep.dependency_kind === "required" &&
+              dep.state === "pending",
+          );
+          if (hasPendingRequired) continue;
+          const task = state.tasks.get(dependentTaskId);
+          if (!task || task.status !== "blocked") continue;
+          task.status = "ready";
+          task.updated_at = timestamp;
+          unblockedTasks.push({
+            task,
+            dependencyIds: satisfied
+              .filter((dep) => dep.dependent_task_id === dependentTaskId)
+              .map((dep) => dep.id),
+          });
+        }
+        // Causal ledger order: the request resolves first, then its effects on tasks.
+        events.push(
+          appendEvent(state, {
+            ctx,
+            goalId: current.goal_id,
+            eventType: "coordination_request.resolved",
+            aggregateType: "coordination_request",
+            aggregateId: requestId,
+            sourceSpaceId: current.requester_space_id,
+            targetSpaceId: current.target_space_id,
+            data: {
+              request_id: requestId,
+              from_state: fromState,
+              to_state: current.state,
+              resolved_at: current.resolved_at,
+              satisfied_dependency_count: satisfied.length,
+              unblocked_task_ids: unblockedTasks.map((entry) => entry.task.id),
+              simulated: true,
+            },
+          }),
+        );
+        for (const { task, dependencyIds } of unblockedTasks) {
+          events.push(
+            appendEvent(state, {
+              ctx,
+              goalId: task.goal_id,
+              eventType: "task.unblocked",
+              aggregateType: "task",
+              aggregateId: task.id,
+              sourceSpaceId: task.source_space_id,
+              data: {
+                goal_id: task.goal_id,
+                source_space_id: task.source_space_id,
+                task_id: task.id,
+                from_status: "blocked",
+                to_status: "ready",
+                satisfied_dependency_ids: dependencyIds,
+                simulated: true,
+              },
+            }),
+          );
+        }
+      }
+
+      const primary = events[0];
+      if (!primary) throw new Error("respondToCoordinationRequest recorded no events");
+      const result: CommandResult<CoordinationResponseRecord> = {
+        data: clone(response),
+        event: clone(primary),
+      };
+      completeMockIdempotent(state, idemKey, operation, requestHash, result);
+      return result;
+    },
+
+    async declineCoordinationRequest(
+      requestId: string,
+      input: CoordinationDeclineInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<CoordinationRequestRecord>> {
+      const state = getState();
+      const operation = "coordination.decline";
+      const idemKey = idempotencyKeyFor(ctx, operation);
+      const requestHash = hashOperationInput(operation, { requestId, input });
+      const idem = beginMockIdempotent(state, idemKey, operation, requestHash);
+      if (idem.kind === "replay") {
+        return structuredClone(idem.response) as CommandResult<CoordinationRequestRecord>;
+      }
+
+      const current = state.coordinationRequests.get(requestId);
+      if (!current) {
+        throw new StoreError(
+          "COORDINATION_REQUEST_NOT_FOUND",
+          "Coordination request not found or not visible.",
+          404,
+          { request_id: requestId },
+        );
+      }
+      const declinableStates = ["open", "acknowledged", "in_progress"];
+      if (!declinableStates.includes(current.state)) {
+        throw new StoreError(
+          "COORDINATION_REQUEST_NOT_DECLINABLE",
+          `Only an open, acknowledged or in_progress request can be declined (current: ${current.state}).`,
+          409,
+          { request_id: requestId, state: current.state },
+        );
+      }
+
+      const timestamp = nowIso();
+      const response: CoordinationResponseRecord = {
+        id: crypto.randomUUID(),
+        request_id: requestId,
+        responder_principal_id: ctx.principalId,
+        response_kind: "decline",
+        response_text: input.reason,
+        artifact_version_id: null,
+        created_at: timestamp,
+        simulated: true,
+      };
+      state.coordinationResponses.set(response.id, response);
+      const fromState = current.state;
+      current.state = "declined";
+      current.updated_at = timestamp;
+      const event = appendEvent(state, {
+        ctx,
+        goalId: current.goal_id,
+        eventType: "coordination_request.declined",
+        aggregateType: "coordination_request",
+        aggregateId: requestId,
+        sourceSpaceId: current.requester_space_id,
+        targetSpaceId: current.target_space_id,
+        data: {
+          request_id: requestId,
+          from_state: fromState,
+          to_state: current.state,
+          response_id: response.id,
+          reason: input.reason,
+          simulated: true,
+        },
+      });
+      const result: CommandResult<CoordinationRequestRecord> = {
+        data: clone(current),
+        event: clone(event),
+      };
+      completeMockIdempotent(state, idemKey, operation, requestHash, result);
+      return result;
+    },
+
+    async submitArtifactVersion(
+      versionId: string,
+      ctx: CommandContext,
+    ): Promise<CommandResult<ArtifactVersionRecord>> {
+      // The mock store never creates artifact versions (no executions, no artifacts), so
+      // there is no version this command could act on: answer 404 exactly like the live
+      // store does for an unknown version, never a fabricated success.
+      throw new StoreError(
+        "ARTIFACT_VERSION_NOT_FOUND",
+        "Artifact version not found or not visible.",
+        404,
+        { artifact_version_id: versionId, mode: "mock" },
+      );
     },
 
     async listEvents(goalId: string, after: number, limit: number): Promise<EventPage> {
@@ -419,15 +1249,79 @@ function createMockStore(): SpaceCoordStore {
       const requests = [...state.coordinationRequests.values()].filter(
         (r) => r.goal_id === goalId,
       );
+      const tasks = [...state.tasks.values()]
+        .filter((t) => t.goal_id === goalId)
+        .sort((a, b) =>
+          a.created_at === b.created_at ? a.id.localeCompare(b.id) : a.created_at.localeCompare(b.created_at),
+        );
+      const dependencies = [...state.dependencies.values()]
+        .filter((d) => d.goal_id === goalId)
+        .sort((a, b) =>
+          a.created_at === b.created_at ? a.id.localeCompare(b.id) : a.created_at.localeCompare(b.created_at),
+        );
       const goalEvents = state.events.filter((event) => event.goal_id === goalId);
       const lastEvent = goalEvents[goalEvents.length - 1];
+
+      // acknowledgement_latency: median seconds from request creation to first
+      // acknowledgement, measured from the in-memory request records.
+      const acknowledged = requests.filter((r) => r.acknowledged_at !== null);
+      const ackLatencies = acknowledged.map((r) =>
+        (Date.parse(r.acknowledged_at as string) - Date.parse(r.created_at)) / 1000,
+      );
+      const ackMedian = median(ackLatencies);
+      const acknowledgementLatency: MetricView =
+        ackMedian !== null && acknowledged.length > 0
+          ? {
+              definition: NO_DATA_DEFINITIONS.acknowledgement_latency,
+              value_seconds: roundSeconds(ackMedian),
+              sample_size: acknowledged.length,
+              denominator: acknowledged.length,
+              freshness: acknowledged.reduce<string | null>(
+                (newest, r) => (newest === null || (r.acknowledged_at as string) > newest ? r.acknowledged_at : newest),
+                null,
+              ),
+              state: "measured",
+            }
+          : noDataMetric(NO_DATA_DEFINITIONS.acknowledgement_latency);
+
+      // blocked_duration: median seconds a blocked task has waited on its newest pending
+      // required dependency — the same definition the live store computes in SQL.
+      const pendingByTask = new Map<string, string[]>();
+      for (const dep of dependencies) {
+        if (dep.dependency_kind !== "required" || dep.state !== "pending") continue;
+        const task = state.tasks.get(dep.dependent_task_id);
+        if (!task || task.status !== "blocked") continue;
+        const since = pendingByTask.get(dep.dependent_task_id) ?? [];
+        since.push(dep.created_at);
+        pendingByTask.set(dep.dependent_task_id, since);
+      }
+      const blockedSince = [...pendingByTask.values()].map((timestamps) =>
+        timestamps.reduce((newest, t) => (t > newest ? t : newest)),
+      );
+      const blockedElapsed = blockedSince.map((since) => (Date.now() - Date.parse(since)) / 1000);
+      const blockedMedian = median(blockedElapsed);
+      const blockedDuration: MetricView =
+        blockedMedian !== null && blockedSince.length > 0
+          ? {
+              definition: NO_DATA_DEFINITIONS.blocked_duration,
+              value_seconds: roundSeconds(blockedMedian),
+              sample_size: blockedSince.length,
+              denominator: blockedSince.length,
+              freshness: blockedSince.reduce<string | null>(
+                (newest, since) => (newest === null || since > newest ? since : newest),
+                null,
+              ),
+              state: "measured",
+            }
+          : noDataMetric(NO_DATA_DEFINITIONS.blocked_duration);
+
       return {
         goal_id: goalId,
         generated_at: nowIso(),
         backend: "mock",
         simulated: true,
         note:
-          "MOCK MODE — no live backend configured. Projection computed from in-memory mock records. Tasks, dependencies, executions and evidence are not modelled yet; every metric reports state=no_data rather than a fabricated value.",
+          "MOCK MODE — no live backend configured. Projection computed from in-memory mock records: source spaces, coordination requests (with acknowledgements), tasks and dependencies, plus acknowledgement-latency and blocked-duration metrics measured from those records. Executions, artifact versions and evidence are not modelled in mock mode, so evidence completeness reports state=no_data rather than a fabricated value.",
         goal: {
           id: goal.id,
           title: goal.title,
@@ -436,15 +1330,34 @@ function createMockStore(): SpaceCoordStore {
         },
         topology: {
           source_spaces: spaces.map((space) => clone(space)),
-          tasks: [],
-          dependencies: [],
+          tasks: tasks.map((task) => ({
+            id: task.id,
+            source_space_id: task.source_space_id,
+            title: task.title,
+            description: task.description,
+            status: task.status,
+            priority: task.priority,
+            mandate_id: task.mandate_id,
+            created_at: task.created_at,
+            updated_at: task.updated_at,
+          })),
+          dependencies: dependencies.map((dep) => ({
+            id: dep.id,
+            dependent_task_id: dep.dependent_task_id,
+            prerequisite_type: dep.prerequisite_type,
+            prerequisite_id: dep.prerequisite_id,
+            dependency_kind: dep.dependency_kind,
+            state: dep.state,
+            created_at: dep.created_at,
+            resolved_at: dep.resolved_at,
+          })),
         },
         coordination: {
           requests: requests.map((request) => clone(request)),
         },
         metrics: {
-          acknowledgement_latency: noDataMetric(NO_DATA_DEFINITIONS.acknowledgement_latency),
-          blocked_duration: noDataMetric(NO_DATA_DEFINITIONS.blocked_duration),
+          acknowledgement_latency: acknowledgementLatency,
+          blocked_duration: blockedDuration,
           evidence_completeness: noDataMetric(NO_DATA_DEFINITIONS.evidence_completeness),
         },
         event_cursor: lastEvent ? lastEvent.event_seq : null,

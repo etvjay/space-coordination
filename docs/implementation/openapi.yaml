@@ -175,6 +175,203 @@ paths:
               schema: { $ref: '#/components/schemas/CommandResponse' }
         '403': { description: Not authorized }
         '409': { description: State conflict }
+  /goals/{goalId}/source-spaces/{sourceSpaceId}/tasks:
+    post:
+      summary: Create a task in a Source Space (as-built P0 route; doc 03 mapping table)
+      parameters:
+        - name: goalId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: sourceSpaceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                description: { type: string, maxLength: 10000 }
+                assignee_principal_id: { type: string, format: uuid, nullable: true }
+                mandate_id: { type: string, format: uuid }
+                acceptance_criteria:
+                  type: array
+                  items: { $ref: '#/components/schemas/Criterion' }
+                priority: { type: string, enum: [low, normal, high, urgent] }
+                due_at: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Task created
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '403': { description: Not authorized }
+        '404': { description: Goal or Source Space not found }
+        '409': { description: State conflict }
+        '422': { description: Validation failed }
+  /goals/{goalId}/source-spaces/{sourceSpaceId}/mandates:
+    post:
+      summary: Issue a mandate to an agent principal scoped to a Source Space
+      parameters:
+        - name: goalId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - name: sourceSpaceId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [subject_principal_id]
+              properties:
+                subject_principal_id: { type: string, format: uuid }
+                scope_json: { type: object, additionalProperties: true }
+                allowed_operations: { type: array, items: { type: string } }
+                denied_operations: { type: array, items: { type: string } }
+                allowed_models: { type: array, items: { type: string } }
+                expires_at: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Mandate issued
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '403': { description: Not authorized }
+        '422': { description: Subject is not an agent principal }
+  /goals/{goalId}/dependencies:
+    post:
+      summary: Create a dependency; a required pending dependency blocks the dependent task
+      parameters:
+        - name: goalId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [dependent_task_id, prerequisite_type, prerequisite_id]
+              properties:
+                dependent_task_id: { type: string, format: uuid }
+                prerequisite_type: { type: string, enum: [task, artifact_version, coordination_request, acceptance_decision] }
+                prerequisite_id: { type: string, format: uuid }
+                dependency_kind: { type: string, enum: [required, informational] }
+      responses:
+        '201':
+          description: Dependency created (dependent task blocked when required and pending)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '404': { description: Task or prerequisite not found }
+        '422': { description: Cycle or scope violation }
+  /coordination-requests/{requestId}/acknowledge:
+    post:
+      summary: Acknowledge a request (open to acknowledged); empty body
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Request acknowledged
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '404': { description: Request not found }
+        '409': { description: Request not in open state }
+  /coordination-requests/{requestId}/respond:
+    post:
+      summary: "Respond with note and/or artifact version; resolve: true closes the request"
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                response_text: { type: string, minLength: 1, maxLength: 10000 }
+                artifact_version_id: { type: string, format: uuid }
+                resolve: { type: boolean }
+      responses:
+        '201':
+          description: Response recorded (request resolved when resolve is true)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '404': { description: Request not found }
+        '409': { description: Request not in an actionable state }
+        '422': { description: Neither response_text nor artifact_version_id supplied }
+  /coordination-requests/{requestId}/decline:
+    post:
+      summary: Decline a request with a reason (terminal state)
+      parameters:
+        - name: requestId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [reason]
+              properties:
+                reason: { type: string, minLength: 1, maxLength: 4000 }
+      responses:
+        '201':
+          description: Request declined
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '404': { description: Request not found }
+        '409': { description: Request not in an actionable state }
+  /artifact-versions/{versionId}/submit:
+    post:
+      summary: Submit an exact draft version (becomes immutable); empty body
+      parameters:
+        - name: versionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '201':
+          description: Version submitted
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '404': { description: Version not found }
+        '409': { description: Version is not a draft }
   /goals/{goalId}/events:
     get:
       summary: Read durable events after a cursor

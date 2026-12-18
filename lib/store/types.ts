@@ -12,11 +12,16 @@
  */
 
 import type {
+  CoordinationDeclineInput,
   CoordinationRequestCreateInput,
   CoordinationRequestType,
+  CoordinationRespondInput,
+  DependencyCreateInput,
   GoalCreateInput,
   GoalStatus,
+  MandateCreateInput,
   SourceSpaceCreateInput,
+  TaskCreateInput,
 } from "../validation/schemas";
 
 export interface Criterion {
@@ -84,6 +89,25 @@ export interface CoordinationRequestRecord {
   trace_id: string;
   created_at: string;
   updated_at: string;
+  acknowledged_at: string | null;
+  resolved_at: string | null;
+  simulated: boolean;
+}
+
+/**
+ * A response row on a coordination request (migration 001 `coordination_responses`).
+ * Acknowledgements, answers and declines each record one immutable response row; the
+ * request's state machine moves with them.
+ */
+export interface CoordinationResponseRecord {
+  id: string;
+  request_id: string;
+  responder_principal_id: string;
+  /** Response kind derived from the command that created the row. */
+  response_kind: "acknowledgement" | "response" | "decline";
+  response_text: string;
+  artifact_version_id: string | null;
+  created_at: string;
   simulated: boolean;
 }
 
@@ -260,7 +284,22 @@ export type StoreErrorCode =
   | "ARTIFACT_VERSION_NOT_FOUND"
   | "ARTIFACT_VERSION_STATE_INVALID"
   | "ACCEPTANCE_REVIEWER_NOT_HUMAN"
-  | "ACCEPTANCE_VERIFICATION_MISMATCH";
+  | "ACCEPTANCE_VERIFICATION_MISMATCH"
+  // Phase 3/4 P0 commands (PILOT seat, additive): coordination lifecycle, tasks,
+  // dependencies, mandates, artifact submit. Codes mirror the migration-001 trigger
+  // prefixes and doc 03 §5 error contract.
+  | "PRINCIPAL_NOT_FOUND"
+  | "MANDATE_SUBJECT_MUST_BE_AGENT"
+  | "ASSIGNEE_NOT_MEMBER"
+  | "PREREQUISITE_NOT_FOUND"
+  | "DEPENDENCY_CYCLE"
+  | "DEPENDENCY_SCOPE"
+  | "DEPENDENCY_PREREQUISITE_NOT_FOUND"
+  | "COORDINATION_REQUEST_NOT_FOUND"
+  | "COORDINATION_REQUEST_NOT_ACKNOWLEDGEABLE"
+  | "COORDINATION_REQUEST_NOT_RESPONDABLE"
+  | "COORDINATION_REQUEST_NOT_DECLINABLE"
+  | "ARTIFACT_VERSION_NOT_SUBMITTABLE";
 
 export class StoreError extends Error {
   readonly code: StoreErrorCode;
@@ -294,6 +333,55 @@ export interface SpaceCoordStore {
     input: CoordinationRequestCreateInput,
     ctx: CommandContext,
   ): Promise<CommandResult<CoordinationRequestRecord>>;
+  /** Creates a task in a Source Space and emits task.created (doc 05 §4). */
+  createTask(
+    goalId: string,
+    sourceSpaceId: string,
+    input: TaskCreateInput,
+    ctx: CommandContext,
+  ): Promise<CommandResult<TaskRecord>>;
+  /**
+   * Creates a dependency and emits dependency.created. A required dependency in pending
+   * state blocks the dependent task (task.blocked, doc 05 §8).
+   */
+  createDependency(
+    goalId: string,
+    input: DependencyCreateInput,
+    ctx: CommandContext,
+  ): Promise<CommandResult<DependencyRecord>>;
+  /** Issues a mandate to a principal scoped to a Source Space (doc 03: mandate.issue). */
+  createMandate(
+    goalId: string,
+    sourceSpaceId: string,
+    input: MandateCreateInput,
+    ctx: CommandContext,
+  ): Promise<CommandResult<MandateRecord>>;
+  /** open → acknowledged: sets acknowledged_at, records a response row, emits the transition. */
+  acknowledgeCoordinationRequest(
+    requestId: string,
+    ctx: CommandContext,
+  ): Promise<CommandResult<CoordinationRequestRecord>>;
+  /**
+   * Records a response (text and/or artifact version). With resolve: true the request moves
+   * to resolved, dependencies whose prerequisite is this request are satisfied and the
+   * dependent tasks unblock (task.unblocked, doc 05 §8).
+   */
+  respondToCoordinationRequest(
+    requestId: string,
+    input: CoordinationRespondInput,
+    ctx: CommandContext,
+  ): Promise<CommandResult<CoordinationResponseRecord>>;
+  /** Moves an open/acknowledged/in_progress request to declined with a reason. */
+  declineCoordinationRequest(
+    requestId: string,
+    input: CoordinationDeclineInput,
+    ctx: CommandContext,
+  ): Promise<CommandResult<CoordinationRequestRecord>>;
+  /** draft → submitted: sets submitted_at; the version becomes immutable (doc 03: artifact.submit). */
+  submitArtifactVersion(
+    versionId: string,
+    ctx: CommandContext,
+  ): Promise<CommandResult<ArtifactVersionRecord>>;
   listEvents(goalId: string, after: number, limit: number): Promise<EventPage>;
   getSpaceView(goalId: string): Promise<SpaceViewProjection | null>;
   /** Creates a document metadata row (idempotent per goal + content_sha256) and emits document.uploaded. */
@@ -354,6 +442,27 @@ export interface TaskRecord {
   created_by_principal_id: string;
   created_at: string;
   updated_at: string;
+  simulated: boolean;
+}
+
+/**
+ * A dependency row (migration 001 `dependencies`). A required dependency in `pending`
+ * or `failed` state blocks the dependent task (doc 05 §8).
+ */
+export interface DependencyRecord {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  dependent_task_id: string;
+  prerequisite_type: "task" | "artifact_version" | "coordination_request" | "acceptance_decision";
+  prerequisite_id: string;
+  dependency_kind: "required" | "informational";
+  state: "pending" | "satisfied" | "waived" | "failed";
+  created_by_principal_id: string;
+  resolution_reason: string | null;
+  resolved_by_principal_id: string | null;
+  created_at: string;
+  resolved_at: string | null;
   simulated: boolean;
 }
 

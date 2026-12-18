@@ -209,3 +209,86 @@ export type CoordinationRequestType = z.infer<typeof coordinationRequestTypeSche
 export type AcceptanceDecision = z.infer<typeof acceptanceDecisionSchema>;
 export type ErrorResponse = z.infer<typeof errorResponseSchema>;
 export type CommandResponse = z.infer<typeof commandResponseSchema>;
+
+// ---------------------------------------------------------------------------
+// Phase 3/4 P0 completion: tasks, dependencies, mandates, coordination
+// lifecycle commands, artifact submit (docs/implementation/03 §3, 07 §6-§7).
+// ---------------------------------------------------------------------------
+
+/** POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/tasks (doc 03: task.create). */
+export const taskCreateSchema = z
+  .object({
+    title: z.string().trim().min(1).max(200),
+    description: z.string().trim().max(10000).optional(),
+    assignee_principal_id: uuidSchema.nullable().optional(),
+    mandate_id: uuidSchema.optional(),
+    acceptance_criteria: z.array(criterionSchema).max(100).optional(),
+    priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
+    due_at: z.string().datetime({ offset: true }).optional(),
+  })
+  .strict();
+
+/**
+ * POST /api/v1/goals/{goalId}/dependencies (doc 03 §3; doc 05 §8: a required dependency in
+ * pending/failed state blocks the dependent task).
+ */
+export const dependencyCreateSchema = z
+  .object({
+    dependent_task_id: uuidSchema,
+    prerequisite_type: z.enum([
+      "task",
+      "artifact_version",
+      "coordination_request",
+      "acceptance_decision",
+    ]),
+    prerequisite_id: uuidSchema,
+    dependency_kind: z.enum(["required", "informational"]).optional(),
+  })
+  .strict();
+
+/** POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/mandates (doc 03: mandate.issue). */
+export const mandateCreateSchema = z
+  .object({
+    subject_principal_id: uuidSchema,
+    scope_json: z.record(z.unknown()).optional(),
+    allowed_operations: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
+    denied_operations: z.array(z.string().trim().min(1).max(100)).max(50).optional(),
+    allowed_models: z.array(z.string().trim().min(1).max(200)).max(20).optional(),
+    expires_at: z.string().datetime({ offset: true }).optional(),
+  })
+  .strict();
+
+/**
+ * POST /api/v1/coordination-requests/{requestId}/acknowledge — no client domain fields
+ * (doc 03 §4: named commands, not PATCH status).
+ */
+export const coordinationAcknowledgeSchema = z.object({}).strict();
+
+/** POST /api/v1/coordination-requests/{requestId}/respond */
+export const coordinationRespondSchema = z
+  .object({
+    response_text: z.string().trim().min(1).max(10000).optional(),
+    artifact_version_id: uuidSchema.optional(),
+    resolve: z.boolean().optional(),
+  })
+  .strict()
+  .refine(
+    (value) => value.response_text !== undefined || value.artifact_version_id !== undefined,
+    { message: "response_text or artifact_version_id is required" },
+  );
+
+/** POST /api/v1/coordination-requests/{requestId}/decline */
+export const coordinationDeclineSchema = z
+  .object({
+    reason: z.string().trim().min(1).max(4000),
+  })
+  .strict();
+
+/** POST /api/v1/artifact-versions/{versionId}/submit — no client domain fields (doc 03 §4). */
+export const artifactSubmitSchema = z.object({}).strict();
+
+export type TaskCreateInput = z.infer<typeof taskCreateSchema>;
+export type DependencyCreateInput = z.infer<typeof dependencyCreateSchema>;
+export type MandateCreateInput = z.infer<typeof mandateCreateSchema>;
+export type CoordinationRespondInput = z.infer<typeof coordinationRespondSchema>;
+export type CoordinationDeclineInput = z.infer<typeof coordinationDeclineSchema>;

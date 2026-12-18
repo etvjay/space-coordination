@@ -47,6 +47,21 @@ Agent executions do not impersonate a human user. The backend dispatches work un
 | `GET /api/v1/goals/:goalId/events?after=<event_seq>` | Durable event catch-up | `event.read` |
 | `GET /api/v1/goals/:goalId/traces/:traceId` | Reconstruct a trace | `trace.read` |
 
+**As-built mapping (2026-12-17, P0 completion).** The implemented routes keep the
+goal-scoped nesting already used by the execution route (authorization is evaluated per
+Goal Space + Source Space pair), and `respond` combines the doc's `/responses` + `/resolve`
+into one command via `resolve: true`:
+
+| Implemented route | Contract row above |
+| --- | --- |
+| `POST /api/v1/goals/:goalId/source-spaces/:sourceSpaceId/tasks` | Create task (`task.create`) |
+| `POST /api/v1/goals/:goalId/source-spaces/:sourceSpaceId/mandates` | Issue mandate (`mandate.issue`) |
+| `POST /api/v1/goals/:goalId/dependencies` | Create dependency (new row; blocks the dependent task when required and pending, doc 05 §8) |
+| `POST /api/v1/coordination-requests/:id/acknowledge` | Acknowledge request |
+| `POST /api/v1/coordination-requests/:id/respond` | Respond with note/artifact; `resolve: true` confirms resolution |
+| `POST /api/v1/coordination-requests/:id/decline` | Decline with reason (new row; terminal state `declined`) |
+| `POST /api/v1/artifact-versions/:versionId/submit` | Submit exact version |
+
 Do not implement all routes before proving the vertical slice. Combine or defer routes where the existing framework uses another clean pattern, but preserve semantics.
 
 ## 4. Example commands

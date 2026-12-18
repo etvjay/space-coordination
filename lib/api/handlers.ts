@@ -20,10 +20,17 @@ import { getStore } from "../store";
 import { StoreError } from "../store/types";
 import type { CommandContext, CommandResult } from "../store/types";
 import {
+  artifactSubmitSchema,
+  coordinationAcknowledgeSchema,
+  coordinationDeclineSchema,
   coordinationRequestCreateSchema,
+  coordinationRespondSchema,
+  dependencyCreateSchema,
   eventsQuerySchema,
   goalCreateSchema,
+  mandateCreateSchema,
   sourceSpaceCreateSchema,
+  taskCreateSchema,
 } from "../validation/schemas";
 import {
   ERROR_CODES,
@@ -65,10 +72,19 @@ function toErrorHttpResult(error: unknown, requestId: string): CommandHttpResult
   };
 }
 
+/** Error code for non-POST requests on a command route (405). Shared error body shape. */
+export const METHOD_NOT_ALLOWED = "METHOD_NOT_ALLOWED";
+
 interface CommandSpec<TInput> {
   operation: string;
   capability: string;
   schema: z.ZodType<TInput, z.ZodTypeDef, unknown>;
+  /**
+   * Path params bound by the route wrapper. Included in the idempotency request hash so the
+   * same Idempotency-Key aimed at a different object is a different command (doc 03 §7) —
+   * essential for empty-body commands like acknowledge/submit.
+   */
+  pathParams?: Record<string, string>;
   execute: (input: TInput, ctx: CommandContext) => Promise<CommandResult<unknown>>;
 }
 
@@ -77,6 +93,19 @@ async function handleCommand<TInput>(
   spec: CommandSpec<TInput>,
 ): Promise<Response> {
   const requestId = getRequestId(request);
+
+  // Command routes are POST-only. Next.js answers 405 at the route-file level for methods
+  // that are not exported; this guard gives the same answer when the handler is called
+  // directly (tests, server components) and keeps the method contract in one place.
+  if (request.method !== "POST") {
+    return errorResponse(
+      405,
+      METHOD_NOT_ALLOWED,
+      `Method ${request.method} is not allowed. This endpoint accepts POST only.`,
+      requestId,
+      { allowed_methods: ["POST"] },
+    );
+  }
 
   const idempotencyKey = readIdempotencyKey(request);
   if (!idempotencyKey.ok) {
@@ -119,7 +148,11 @@ async function handleCommand<TInput>(
   }
 
   const input = parsed.data;
-  const requestHash = hashRequest(spec.operation, input);
+  // Path params (when the command is bound to one) are part of the hashed request, so a key
+  // replay against a different object is a conflict rather than a false replay (doc 03 §7).
+  const requestHash = spec.pathParams
+    ? hashRequest(spec.operation, { path: spec.pathParams, body: input })
+    : hashRequest(spec.operation, input);
   const ctx: CommandContext = {
     principalId: principal.principalId,
     organizationId: principal.organizationId,
@@ -234,16 +267,39 @@ async function handleQuery<TInput>(request: Request, spec: QuerySpec<TInput>): P
   }
 }
 
-function parseGoalIdParam(goalId: string): { ok: true; value: string } | { ok: false; status: number; code: string; message: string } {
-  if (!isUuid(goalId)) {
+type PathParamCheck =
+  | { ok: true; value: string }
+  | { ok: false; status: number; code: string; message: string };
+
+function parseUuidParam(name: string, value: string): PathParamCheck {
+  if (!isUuid(value)) {
     return {
       ok: false,
       status: 400,
       code: ERROR_CODES.INVALID_PATH_PARAM,
-      message: "goalId must be a UUID.",
+      message: `${name} must be a UUID.`,
     };
   }
-  return { ok: true, value: goalId };
+  return { ok: true, value };
+}
+
+function parseGoalIdParam(goalId: string): PathParamCheck {
+  return parseUuidParam("goalId", goalId);
+}
+
+/**
+ * Validates every route param as a UUID and returns the 400 INVALID_PATH_PARAM response for
+ * the first malformed one, or null when all params are valid. Mirrors how
+ * createSourceSpaceHandler pre-checks goalId before delegating to handleCommand.
+ */
+function invalidUuidParams(request: Request, params: Record<string, string>): Response | null {
+  for (const [name, value] of Object.entries(params)) {
+    const check = parseUuidParam(name, value);
+    if (!check.ok) {
+      return errorResponse(check.status, check.code, check.message, getRequestId(request));
+    }
+  }
+  return null;
 }
 
 // ---------------------------------------------------------------------------
@@ -376,4 +432,142 @@ export async function healthHandler(request: Request): Promise<Response> {
     200,
     requestId,
   );
+}
+
+// ---------------------------------------------------------------------------
+// P0 completion commands (doc 03 §3–§4, doc 05 §8, doc 07 §6–§7). All POST-only, all
+// strict-schema, all idempotency-keyed; path params are validated as UUIDs first (400
+// INVALID_PATH_PARAM) and included in the idempotency request hash.
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/tasks
+// ---------------------------------------------------------------------------
+
+export async function createTaskHandler(
+  request: Request,
+  goalId: string,
+  sourceSpaceId: string,
+): Promise<Response> {
+  const invalid = invalidUuidParams(request, { goalId, sourceSpaceId });
+  if (invalid) return invalid;
+  return handleCommand(request, {
+    operation: "task.create",
+    capability: "task.create",
+    schema: taskCreateSchema,
+    pathParams: { goalId, sourceSpaceId },
+    execute: (input, ctx) => getStore().createTask(goalId, sourceSpaceId, input, ctx),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/goals/{goalId}/dependencies
+// ---------------------------------------------------------------------------
+
+export async function createDependencyHandler(request: Request, goalId: string): Promise<Response> {
+  const invalid = invalidUuidParams(request, { goalId });
+  if (invalid) return invalid;
+  return handleCommand(request, {
+    operation: "dependency.create",
+    capability: "dependency.create",
+    schema: dependencyCreateSchema,
+    pathParams: { goalId },
+    execute: (input, ctx) => getStore().createDependency(goalId, input, ctx),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/mandates
+// ---------------------------------------------------------------------------
+
+export async function createMandateHandler(
+  request: Request,
+  goalId: string,
+  sourceSpaceId: string,
+): Promise<Response> {
+  const invalid = invalidUuidParams(request, { goalId, sourceSpaceId });
+  if (invalid) return invalid;
+  return handleCommand(request, {
+    operation: "mandate.issue",
+    capability: "mandate.issue",
+    schema: mandateCreateSchema,
+    pathParams: { goalId, sourceSpaceId },
+    execute: (input, ctx) => getStore().createMandate(goalId, sourceSpaceId, input, ctx),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/coordination-requests/{requestId}/acknowledge
+// ---------------------------------------------------------------------------
+
+export async function acknowledgeCoordinationRequestHandler(
+  request: Request,
+  requestId: string,
+): Promise<Response> {
+  const invalid = invalidUuidParams(request, { requestId });
+  if (invalid) return invalid;
+  return handleCommand(request, {
+    operation: "coordination.acknowledge",
+    capability: "coordination.respond",
+    schema: coordinationAcknowledgeSchema,
+    pathParams: { requestId },
+    execute: (_input, ctx) => getStore().acknowledgeCoordinationRequest(requestId, ctx),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/coordination-requests/{requestId}/respond
+// ---------------------------------------------------------------------------
+
+export async function respondCoordinationRequestHandler(
+  request: Request,
+  requestId: string,
+): Promise<Response> {
+  const invalid = invalidUuidParams(request, { requestId });
+  if (invalid) return invalid;
+  return handleCommand(request, {
+    operation: "coordination.respond",
+    capability: "coordination.respond",
+    schema: coordinationRespondSchema,
+    pathParams: { requestId },
+    execute: (input, ctx) => getStore().respondToCoordinationRequest(requestId, input, ctx),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/coordination-requests/{requestId}/decline
+// ---------------------------------------------------------------------------
+
+export async function declineCoordinationRequestHandler(
+  request: Request,
+  requestId: string,
+): Promise<Response> {
+  const invalid = invalidUuidParams(request, { requestId });
+  if (invalid) return invalid;
+  return handleCommand(request, {
+    operation: "coordination.decline",
+    capability: "coordination.respond",
+    schema: coordinationDeclineSchema,
+    pathParams: { requestId },
+    execute: (input, ctx) => getStore().declineCoordinationRequest(requestId, input, ctx),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/artifact-versions/{versionId}/submit
+// ---------------------------------------------------------------------------
+
+export async function submitArtifactVersionHandler(
+  request: Request,
+  versionId: string,
+): Promise<Response> {
+  const invalid = invalidUuidParams(request, { versionId });
+  if (invalid) return invalid;
+  return handleCommand(request, {
+    operation: "artifact.submit",
+    capability: "artifact.submit",
+    schema: artifactSubmitSchema,
+    pathParams: { versionId },
+    execute: (_input, ctx) => getStore().submitArtifactVersion(versionId, ctx),
+  });
 }
