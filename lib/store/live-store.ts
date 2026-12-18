@@ -3944,11 +3944,16 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
       return withDb("completeExecutionWithDraftVersion", (db) =>
         db.transaction(async (tx) => {
           const operation = "execution.complete";
+          // Idempotency identity = (execution, key). The completion payload is PROVIDER
+          // output (served model, usage, duration, content), not caller input: hashing it
+          // would turn a same-key retry after a process restart into a false
+          // IDEMPOTENCY_KEY_REUSED conflict. Reusing this key for a DIFFERENT execution is
+          // still rejected by execution.create's strict request hash.
           const idem = await beginIdempotent(tx, {
             principalId: ctx.principalId,
             operation,
             key: ctx.idempotencyKey,
-            requestHash: hashOperationInput(operation, { executionId, input }),
+            requestHash: hashOperationInput(operation, { executionId }),
           });
           if (idem.kind === "conflict") throw idempotencyConflict(operation);
           if (idem.kind === "replay") return idem.response as CompletionResult;
@@ -4229,11 +4234,14 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
       return withDb("failExecution", (db) =>
         db.transaction(async (tx) => {
           const operation = "execution.fail";
+          // Same-key retry of a FAILED execution replays the recorded failure; identity is
+          // (execution, error class). The message/duration are provider/runtime output and
+          // must not break the replay promise.
           const idem = await beginIdempotent(tx, {
             principalId: ctx.principalId,
             operation,
             key: ctx.idempotencyKey,
-            requestHash: hashOperationInput(operation, { executionId, input }),
+            requestHash: hashOperationInput(operation, { executionId, error_code: input.error_code }),
           });
           if (idem.kind === "conflict") throw idempotencyConflict(operation);
           if (idem.kind === "replay") {
