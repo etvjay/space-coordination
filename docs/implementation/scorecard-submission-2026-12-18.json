@@ -1,0 +1,75 @@
+{
+  "date": "2026-12-18",
+  "product": "space-coordination",
+  "tier": "track",
+  "gate": "submission",
+  "hard_rules_clear": true,
+  "waivers": [],
+  "axes": {
+    "1_venue_fit": {
+      "score": 2,
+      "evidence": "Nexus Auto is the build-time AND in-product surface: build crew (Hermes) routed through Nexus Auto; runtime due-diligence agent calls Nexus Auto server-side (model auto, open-weight only) — three live executions recorded (glm-5p3 x2, deepseek-v4p1-flash-1214-ultrafast) with per-execution cost rows. Structured outputs verified through auto. Docs read and cited in RESOURCES + wedge sheet.",
+      "gaps": "No optional challenges/Booster participation (none targeted this sprint)."
+    },
+    "2_customer_wedge": {
+      "score": 2,
+      "evidence": "Wedge sheet (docs/implementation/04-wedge-sheet.md) names the first customer (project owner running a vendor evaluation across human+agent workstreams) and the painful job with sourced workaround costs; frozen product definition committed before build; README + landing carry it.",
+      "gaps": "No signed design partner; no stranger-has-used-it evidence beyond the public demo."
+    },
+    "3_founder_fit": {
+      "score": 1,
+      "evidence": "Solo builder with an AI crew, stated honestly in README; the AI-assistance disclosure satisfies the rules.",
+      "gaps": "No bio links or public credibility artifacts."
+    },
+    "4_mechanism": {
+      "score": 3,
+      "evidence": "Live end-to-end and differentiating: immutable submitted versions + human-only acceptance + append-only events enforced by Postgres triggers (15/15 trigger tests); deterministic source-anchored evidence checks (quote must occur verbatim on the cited page); decision dossier composes ONLY from accepted versions + explicit unresolved items (assembled live 2026-12-18, 3/3 criteria supported); task state machine with guards; measured $0.0039-$0.0065 per execution through Nexus Auto; the v1-failed-honestly trail (revision_requested) is left in the demo.",
+      "gaps": "Verification is structural (by design, disclosed)."
+    },
+    "5_business_model": {
+      "score": 2,
+      "evidence": "No fees today, stated plainly in README; MIT licence file added (LICENSE) — buildathon entry, not a business yet.",
+      "gaps": "No pricing line for a productized tier (honest: not attempted)."
+    },
+    "6_narrative": {
+      "score": 2,
+      "evidence": "Pain → wedge → mechanism → proof → expansion spine in README + landing (5-second test passed, cold click-through 2026-12-18); video script written to the 4-beat rules (docs/submission/video-script.md).",
+      "gaps": "Narration not yet recorded (Beat 1-4 pending the human speaker)."
+    },
+    "7_live_surface": {
+      "score": 2,
+      "evidence": "https://space-coordination-chi.vercel.app live mode since 2026-12-17, no auth wall; cold click-through re-run 2026-12-18 as a stranger: landing → one-click guest Space View (blocked banner, requests, tasks, dossier link) → dossier page renders all sections with real numbers; no NaN/undefined in rendered values; links stay up through judging.",
+      "gaps": "5-second clarity not validated by a non-author."
+    },
+    "8_onboarding": {
+      "score": 2,
+      "evidence": "Guest value before identity: public read-only guest view in one click from the landing CTA, no account; decision dossier also public read. Member path now real (Supabase Auth sessions verified live: 201 write, 401 forged/anon) but there is no sign-up UI (disclosed).",
+      "gaps": "Member onboarding requires obtaining a token from Supabase Auth directly (no UI)."
+    },
+    "9_engineering": {
+      "score": 3,
+      "evidence": "Public repo github.com/etvjay/space-coordination: 31 test files / 266 tests green, tsc clean, build 29 routes, CI green on GitHub Actions on every push (runs 50200905828, 50328975539); schema invariants + triggers tested against the real migration (PGlite); honest-limits sections in README + docs; execution idempotency regression-tested across process restarts; fresh-clone quickstart in README.",
+      "gaps": "No external audit (honest)."
+    },
+    "10_proof_trust": {
+      "score": 3,
+      "evidence": "Measured numbers with sources: $0.0039-$0.0065 per execution (execution rows, Nexus usage), 2.2-6.4s model latency, acknowledgement latency 29850.755s n=2, blocked duration measured, evidence completeness 3/3 n=3 (DB + public Space View); failed-verification trail kept (v1 revision_requested); honest-limits labelled everywhere (verification is structural; demo data fictional; mock states labelled simulated).",
+      "gaps": "No external users yet (pre-launch, labelled)."
+    },
+    "11_distribution": {
+      "score": 2,
+      "evidence": "Machine channel: public REST API with OpenAPI spec (docs/implementation/openapi.yaml, 15 paths) + README quickstart; human channel: GitHub repo public + video for the buildathon audience.",
+      "gaps": "No X/product post yet; no MCP/SDK (P1)."
+    },
+    "12_packaging": {
+      "score": 1,
+      "evidence": "Video script to the 4-beat rule set written (docs/submission/video-script.md); submission copy drafted for every Builder Portal field (docs/submission/submission-draft.md); Nexus proof checklist + note ready (docs/submission/nexus-proof.md).",
+      "gaps": "VIDEO NOT YET RECORDED (human speaker required, recorded inside HackerSquad); submission not filed. Hard rule: submission surface incomplete = 0 at filing time until recorded + submitted."
+    },
+    "13_momentum": {
+      "score": 2,
+      "evidence": "Still shipping through the window: gap-closing commits 6aa7455/2faf565/5a5b97b (2026-12-18) all verified live; labels true on every surface; live site reflects the latest code.",
+      "gaps": "No post-buildathon shipping plan published yet."
+    }
+  }
+}

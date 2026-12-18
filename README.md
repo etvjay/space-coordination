@@ -206,4 +206,4 @@ is a separate integration (server-side API key). Disclosed per buildathon rules.
 
 ## License
 
-TBD before submission (MIT intended).
+MIT (`LICENSE`).
