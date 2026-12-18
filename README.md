@@ -134,15 +134,47 @@ it with the Supabase CLI (`supabase db push`) or `psql -f`. Deltas from the refe
 | `POST /api/v1/goals` | create Goal Space (`Idempotency-Key` required) |
 | `GET /api/v1/goals/{goalId}` | read Goal Space |
 | `POST /api/v1/goals/{goalId}/source-spaces` | create Source Space |
+| `POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/mandates` | issue a mandate to an agent principal |
+| `POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/tasks` | create a task |
+| `POST /api/v1/goals/{goalId}/dependencies` | create a dependency (blocks the dependent task when required + pending) |
+| `POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/tasks/{taskId}/executions` | request an agent execution (Fireworks Nexus Auto, model `auto`) |
 | `POST /api/v1/coordination-requests` | open a cross-space request |
+| `POST /api/v1/coordination-requests/{requestId}/acknowledge` | acknowledge a request |
+| `POST /api/v1/coordination-requests/{requestId}/respond` | respond with note/artifact (`resolve: true` closes it) |
+| `POST /api/v1/coordination-requests/{requestId}/decline` | decline with reason |
+| `POST /api/v1/artifact-versions/{versionId}/submit` | submit a draft version (immutable afterwards) |
+| `POST /api/v1/artifact-versions/{versionId}/verification-runs` | run the deterministic evidence checks |
+| `POST /api/v1/artifact-versions/{versionId}/acceptance` | human accept / request revision / reject |
+| `POST /api/v1/goals/{goalId}/documents`, `POST /api/v1/documents/{documentId}/extract` | ingest + extract page text |
 | `GET /api/v1/goals/{goalId}/events?after=&limit=` | durable event catch-up |
-| `GET /api/v1/goals/{goalId}/space-view` | Space View projection |
+| `GET /api/v1/goals/{goalId}/space-view` | Space View projection (public read: topology, requests, tasks, dependencies, three measured metrics) |
 | `GET /api/health` | process/build status and current mode (no secrets) |
 
 Mutating commands require `Idempotency-Key` (8–128 visible ASCII characters); the same key with
 the same body replays the stored response (`idempotent-replayed: true`), a different body
 answers `409 IDEMPOTENCY_KEY_REUSED`. Request bodies are strict: unknown fields are rejected with
 `422 VALIDATION_FAILED`. Malformed JSON is `400`, schema/domain validation is `422`.
+
+### Live demo
+
+- Deployment: <https://space-coordination-chi.vercel.app> (Supabase Postgres + Storage, live mode).
+- Guest Space View (no account): <https://space-coordination-chi.vercel.app/view/cd3f029c-4824-4b08-a546-de34de4fa2a4>.
+- Seeded world (fictional, labelled): 4 Source Spaces, 3 coordination requests (one open, one
+  acknowledged, one resolved), 5 packet PDFs → 11 extracted pages, 4 tasks (one blocked by an
+  open request), 1 agent mandate, 28 events before the chain.
+- The drive script `scripts/drive-live-chain.ts` runs the real chain against production with
+  the shared demo credential: agent execution through Nexus Auto → submit → deterministic
+  verification → human acceptance. Recorded result: v1 (served `glm-5p3`) missed the incident
+  notice criterion → verification `failed` → `revision_requested`; v2 (served
+  `deepseek-v4p1-flash-1214-ultrafast`) passed 3/3 → `accepted`.
+- Write access in live mode is opt-in: set `SPACECOORD_DEMO_SESSION_TOKEN` (unset by default)
+  and send `Authorization: Bearer <token>`. It maps to the seeded demo owner — one shared
+  credential for the buildathon demo, **no per-user authentication** in this scaffold. Compare
+  is constant-time; the value is never logged. Real Supabase Auth session verification is not
+  wired yet, so every write stays 401 without the demo credential.
+- Migration `002_evidence_candidates.sql` drops the (document_id, page_number) FK so candidate
+  evidence with an out-of-range page is stored unvalidated and recorded as a failing
+  verification finding (doc 17 §9). Applied to the live database.
 
 ## Honest limits (pre-build)
 
