@@ -315,6 +315,15 @@ async function main(): Promise<void> {
     )
   ).data;
 
+  // 4f. Stage the agent task to "ready": tasks are created in "draft" and the execution
+  //     route only runs "ready" or "in_progress" tasks. There is no P0 task-transition
+  //     command yet (doc 03 lists PATCH /api/v1/tasks/:taskId as a later surface), so the
+  //     seeder performs the human step directly: the owner marked the task ready to run.
+  await db.query(
+    "update tasks set status = 'ready', updated_at = now() where id = $1 and status = 'draft'",
+    [extractTask.id],
+  );
+
 
   // 5. Documents: upload the five fictional PDFs into Supabase Storage, create the rows,
   //    then run the real extraction pipeline (unpdf) so pages exist for evidence checks.

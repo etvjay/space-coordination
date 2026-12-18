@@ -98,6 +98,11 @@ async function main(): Promise<void> {
     throw new Error("BASE_URL and DEMO_TOKEN are required");
   }
 
+  // RUN_ID namespaces the deterministic idempotency keys, so a fresh run (v2, v3, ...)
+  // creates new execution/verification/acceptance commands while a re-run of the same
+  // RUN_ID replays the recorded ones without a second Fireworks call.
+  const runId = (env.RUN_ID ?? "v1").trim() || "v1";
+
   const discovered = await discoverDemoTask();
   if (!discovered) {
     throw new Error(
@@ -108,7 +113,7 @@ async function main(): Promise<void> {
   console.error(`discovered goal=${goalId} space=${sourceSpaceId} task=${taskId}`);
 
   const health = await get(baseUrl, "/api/health");
-  const healthData = dataOf(health.body);
+  const healthData = (health.body.data ?? health.body) as Record<string, unknown>;
   if (health.status !== 200 || healthData.mode !== "live") {
     throw new Error(`deployment is not in live mode: ${JSON.stringify(health.body)}`);
   }
@@ -118,7 +123,7 @@ async function main(): Promise<void> {
     baseUrl,
     token,
     `/api/v1/goals/${goalId}/source-spaces/${sourceSpaceId}/tasks/${taskId}/executions`,
-    "drive-live:execution:v1",
+    `drive-live:execution:${runId}`,
   );
   const executionData = dataOf(execution.body);
   const executionRecord = (executionData.execution ?? {}) as Record<string, unknown>;
@@ -138,20 +143,23 @@ async function main(): Promise<void> {
     baseUrl,
     token,
     `/api/v1/artifact-versions/${versionId}/submit`,
-    "drive-live:submit:v1",
+    `drive-live:submit:${runId}`,
   );
   const submitData = dataOf(submit.body);
   if (submit.status !== 201 && submit.status !== 200) {
     throw new Error(`submit failed (HTTP ${submit.status}): ${JSON.stringify(submit.body).slice(0, 600)}`);
   }
-  console.error(`version ${versionId} status=${submitData.artifact_version ? ((submitData.artifact_version as Record<string, unknown>).status) : "?"}`);
+  const submitStatus =
+    ((submitData.artifact_version as Record<string, unknown> | undefined)?.status as string | undefined) ??
+    ((submitData.status as string | undefined) ?? null);
+  console.error(`version ${versionId} status=${submitStatus}`);
 
   // 3. Deterministic verification run on the submitted version.
   const verification = await post(
     baseUrl,
     token,
     `/api/v1/artifact-versions/${versionId}/verification-runs`,
-    "drive-live:verification:v1",
+    `drive-live:verification:${runId}`,
   );
   const verificationData = dataOf(verification.body);
   const verificationRun =
@@ -162,12 +170,23 @@ async function main(): Promise<void> {
   const verificationRunId = (verificationRun.id as string) ?? null;
   console.error(`verification ${verificationRunId} result=${verificationRun.result}`);
 
+  // Refuse to record acceptance unless the deterministic check set passed: the human
+  // acceptance decision is a judgement on verified work, never a way to wave a failed
+  // verification through. Inspect the findings and drive a fresh RUN_ID instead.
+  if (verificationRun.result !== "passed") {
+    console.error(
+      `verification did not pass (result=${String(verificationRun.result)}); acceptance NOT recorded. Re-run with a new RUN_ID after inspecting the findings.`,
+    );
+    await closePgDbPools();
+    process.exit(2);
+  }
+
   // 4. Human acceptance decision (the demo credential is a human principal).
   const acceptance = await post(
     baseUrl,
     token,
     `/api/v1/artifact-versions/${versionId}/acceptance`,
-    "drive-live:acceptance:v1",
+    `drive-live:acceptance:${runId}`,
     {
       decision: "accepted",
       reason:
@@ -179,12 +198,18 @@ async function main(): Promise<void> {
   if (acceptance.status !== 201 && acceptance.status !== 200) {
     throw new Error(`acceptance failed (HTTP ${acceptance.status}): ${JSON.stringify(acceptance.body).slice(0, 600)}`);
   }
-  const acceptanceDecision = (acceptanceData.decision ?? acceptanceData) as Record<string, unknown>;
-  console.error(`acceptance decision=${acceptanceDecision.decision ?? acceptanceData.decision ?? "?"}`);
+  const acceptanceRecord = (acceptanceData.acceptance_decision ?? acceptanceData.decision ?? {}) as
+    | Record<string, unknown>
+    | string;
+  const acceptanceDecisionValue =
+    typeof acceptanceRecord === "string"
+      ? acceptanceRecord
+      : ((acceptanceRecord.decision as string | undefined) ?? null);
+  console.error(`acceptance decision=${acceptanceDecisionValue}`);
 
   // 5. Read the public projection and report the measured state.
   const view = await get(baseUrl, `/api/v1/goals/${goalId}/space-view`);
-  const viewData = dataOf(view.body);
+  const viewData = (view.body.data ?? view.body) as Record<string, unknown>;
   const metrics = (viewData.metrics ?? {}) as Record<string, Record<string, unknown>>;
   const topology = (viewData.topology ?? {}) as Record<string, unknown>;
 
@@ -202,14 +227,14 @@ async function main(): Promise<void> {
         },
         artifact_version: {
           id: versionId,
-          status: (submitData.artifact_version as Record<string, unknown> | undefined)?.status ?? null,
+          status: submitStatus,
         },
         verification_run: {
           id: verificationRunId,
           result: verificationRun.result ?? null,
         },
         acceptance: {
-          decision: (acceptanceDecision.decision as string) ?? null,
+          decision: acceptanceDecisionValue,
         },
         space_view: {
           tasks: Array.isArray(topology.tasks) ? topology.tasks.length : 0,
