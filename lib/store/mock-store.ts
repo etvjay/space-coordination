@@ -14,6 +14,7 @@ import type {
   CommandResult,
   CoordinationRequestRecord,
   CoordinationResponseRecord,
+  DecisionDossierRecord,
   DependencyRecord,
   DocumentCreateInput,
   DocumentExtractionStatus,
@@ -36,10 +37,12 @@ import type {
   CoordinationRequestCreateInput,
   CoordinationRespondInput,
   DependencyCreateInput,
+  DossierAssembleInput,
   GoalCreateInput,
   MandateCreateInput,
   SourceSpaceCreateInput,
   TaskCreateInput,
+  TaskTransitionInput,
 } from "../validation/schemas";
 import { MOCK_OWNER_PRINCIPAL_ID } from "../auth";
 import { hashOperationInput } from "../db/request-hash";
@@ -63,12 +66,23 @@ interface MockIdempotencyEntry {
   response: unknown;
 }
 
+/**
+ * Task lifecycle timestamps (started_at / completed_at). The mock TaskRecord shape has no
+ * such fields, so the mock keeps them beside the task row to mirror the live `tasks` columns
+ * (started_at on first in_progress, completed_at on completed).
+ */
+interface MockTaskLifecycle {
+  started_at: string | null;
+  completed_at: string | null;
+}
+
 interface MockState {
   goals: Map<string, GoalRecord>;
   sourceSpaces: Map<string, SourceSpaceRecord>;
   coordinationRequests: Map<string, CoordinationRequestRecord>;
   coordinationResponses: Map<string, CoordinationResponseRecord>;
   tasks: Map<string, TaskRecord>;
+  taskLifecycle: Map<string, MockTaskLifecycle>;
   dependencies: Map<string, DependencyRecord>;
   mandates: Map<string, MandateRecord>;
   /** Minimal fictional demo registry: enough for mandate subject checks, never memberships. */
@@ -92,6 +106,7 @@ function getState(): MockState {
       coordinationRequests: new Map(),
       coordinationResponses: new Map(),
       tasks: new Map(),
+      taskLifecycle: new Map(),
       dependencies: new Map(),
       mandates: new Map(),
       principals: new Map(),
@@ -132,6 +147,7 @@ export function resetMockStore(): void {
   state.coordinationRequests.clear();
   state.coordinationResponses.clear();
   state.tasks.clear();
+  state.taskLifecycle.clear();
   state.dependencies.clear();
   state.mandates.clear();
   state.principals.clear();
@@ -305,6 +321,26 @@ function completeMockIdempotent(
 ): void {
   if (!key) return;
   state.idempotency.set(key, { operation, requestHash, response: structuredClone(response) });
+}
+
+/**
+ * Task state machine (docs/implementation/02-domain-model-and-database.md §6), mirrored from
+ * the live store: these and only these edges are allowed. Same-state transitions and every
+ * other pair are rejected with TASK_TRANSITION_INVALID.
+ */
+const MOCK_TASK_TRANSITION_EDGES: ReadonlySet<string> = new Set([
+  "draft->ready",
+  "ready->in_progress",
+  "ready->blocked",
+  "in_progress->blocked",
+  "blocked->ready",
+  "in_progress->submitted",
+  "submitted->completed",
+  "in_progress->canceled",
+]);
+
+function isAllowedTaskTransition(fromStatus: string, toStatus: string): boolean {
+  return MOCK_TASK_TRANSITION_EDGES.has(`${fromStatus}->${toStatus}`);
 }
 
 /**
@@ -650,6 +686,111 @@ function createMockStore(): SpaceCoordStore {
         },
       });
       const result: CommandResult<TaskRecord> = { data: clone(task), event: clone(event) };
+      completeMockIdempotent(state, idemKey, operation, requestHash, result);
+      return result;
+    },
+
+    async transitionTask(
+      taskId: string,
+      input: TaskTransitionInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<TaskRecord>> {
+      const state = getState();
+      const operation = "task.transition";
+      const idemKey = idempotencyKeyFor(ctx, operation);
+      const requestHash = hashOperationInput(operation, { task_id: taskId, ...input });
+      const idem = beginMockIdempotent(state, idemKey, operation, requestHash);
+      if (idem.kind === "replay") {
+        return structuredClone(idem.response) as CommandResult<TaskRecord>;
+      }
+
+      const current = state.tasks.get(taskId);
+      if (!current) {
+        throw new StoreError("TASK_NOT_FOUND", "Task not found or not visible.", 404, {
+          task_id: taskId,
+        });
+      }
+
+      const fromStatus = current.status;
+      const toStatus = input.status;
+      if (!isAllowedTaskTransition(fromStatus, toStatus)) {
+        throw new StoreError(
+          "TASK_TRANSITION_INVALID",
+          `Task transition ${fromStatus} → ${toStatus} is not permitted by the task state machine (doc 02 §6).`,
+          409,
+          { task_id: taskId, from_status: fromStatus, to_status: toStatus },
+        );
+      }
+
+      if (fromStatus === "blocked" && toStatus === "ready") {
+        const pendingRequired = [...state.dependencies.values()].filter(
+          (dependency) =>
+            dependency.dependent_task_id === taskId &&
+            dependency.dependency_kind === "required" &&
+            dependency.state === "pending",
+        ).length;
+        if (pendingRequired > 0) {
+          throw new StoreError(
+            "TASK_STILL_BLOCKED",
+            `Task still has ${pendingRequired} pending required ${
+              pendingRequired === 1 ? "dependency" : "dependencies"
+            }; it cannot return to ready.`,
+            409,
+            { task_id: taskId, pending_required_dependencies: pendingRequired },
+          );
+        }
+      }
+
+      if (fromStatus === "submitted" && toStatus === "completed") {
+        // The mock models no artifact versions at all, so no task can ever hold an accepted
+        // version here: submitted → completed always fails with TASK_NOT_COMPLETABLE.
+        throw new StoreError(
+          "TASK_NOT_COMPLETABLE",
+          "A task can only be completed when it has at least one accepted artifact version (mock mode has no artifact versions).",
+          409,
+          { task_id: taskId },
+        );
+      }
+
+      const timestamp = nowIso();
+      const lifecycle = state.taskLifecycle.get(taskId) ?? {
+        started_at: null,
+        completed_at: null,
+      };
+      if (toStatus === "in_progress" && lifecycle.started_at === null) {
+        lifecycle.started_at = timestamp;
+      }
+      // completed_at stays null: the only edge to completed (submitted → completed) is
+      // always rejected in mock mode, mirroring the missing artifact versions.
+      state.taskLifecycle.set(taskId, lifecycle);
+
+      const updated: TaskRecord = {
+        ...current,
+        status: toStatus,
+        updated_at: timestamp,
+        simulated: true,
+      };
+      state.tasks.set(taskId, updated);
+
+      const event = appendEvent(state, {
+        ctx,
+        goalId: updated.goal_id,
+        eventType: "task.transitioned",
+        aggregateType: "task",
+        aggregateId: updated.id,
+        sourceSpaceId: updated.source_space_id,
+        data: {
+          task_id: updated.id,
+          goal_id: updated.goal_id,
+          source_space_id: updated.source_space_id,
+          from_status: fromStatus,
+          to_status: toStatus,
+          ...(input.note === undefined ? {} : { note: input.note }),
+          simulated: true,
+        },
+      });
+
+      const result: CommandResult<TaskRecord> = { data: clone(updated), event: clone(event) };
       completeMockIdempotent(state, idemKey, operation, requestHash, result);
       return result;
     },
@@ -1208,6 +1349,27 @@ function createMockStore(): SpaceCoordStore {
       };
       completeMockIdempotent(state, idemKey, operation, requestHash, result);
       return result;
+    },
+
+    async assembleDecisionDossier(
+      goalId: string,
+      _input: DossierAssembleInput,
+      _ctx: CommandContext,
+    ): Promise<CommandResult<DecisionDossierRecord>> {
+      // The mock models no artifact versions (no executions, no artifacts), so it can never
+      // hold an accepted version to compose from: answer 409, never a fabricated dossier.
+      throw new StoreError(
+        "DOSSIER_NOT_COMPOSABLE",
+        "Mock mode has no accepted artifact versions; the decision dossier composes only from accepted versions.",
+        409,
+        { goal_id: goalId, mode: "mock" },
+      );
+    },
+
+    async getDecisionDossier(goalId: string): Promise<DecisionDossierRecord | null> {
+      // Nothing can be assembled in mock mode, so the honest answer is "no dossier yet".
+      void goalId;
+      return null;
     },
 
     async submitArtifactVersion(

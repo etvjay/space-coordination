@@ -23,7 +23,7 @@ import { closePgDbPools, getPgDbClientFromEnv } from "../lib/db/client";
 import { ingestDocument } from "../lib/ingest/pipeline";
 import { buildDocumentStorageKey } from "../lib/storage/keys";
 import { createSupabaseStorage } from "../lib/storage";
-import type { CommandContext } from "../lib/store/types";
+import { asExecutionStore, type CommandContext } from "../lib/store/types";
 
 const ORG_ID = "10000000-0000-4000-8000-000000000001";
 const OWNER_ID = "10000000-0000-4000-8000-000000000011";
@@ -315,13 +315,30 @@ async function main(): Promise<void> {
     )
   ).data;
 
-  // 4f. Stage the agent task to "ready": tasks are created in "draft" and the execution
-  //     route only runs "ready" or "in_progress" tasks. There is no P0 task-transition
-  //     command yet (doc 03 lists PATCH /api/v1/tasks/:taskId as a later surface), so the
-  //     seeder performs the human step directly: the owner marked the task ready to run.
+  // 4f. Stage the agent task to "ready" through the real task state machine (doc 02 §6:
+  //     draft → ready). There is no longer a direct SQL shortcut: the transition command
+  //     is the only writer of task status here. A replay finds the task already ready and
+  //     skips.
+  const execStore = asExecutionStore(liveStore);
+  const currentTask = execStore ? await execStore.getTask(goalId, due.id, extractTask.id) : null;
+  if (currentTask && currentTask.status === "draft") {
+    await liveStore.transitionTask(
+      extractTask.id,
+      { status: "ready" },
+      ctx("seed-live:task:extract-findings:ready:v1"),
+    );
+  }
+
+  // 4g. Owner membership for the demo owner: the capability source for Supabase Auth
+  //     sessions (role owner → wildcard). Idempotent: inserted only when absent.
   await db.query(
-    "update tasks set status = 'ready', updated_at = now() where id = $1 and status = 'draft'",
-    [extractTask.id],
+    `insert into memberships (organization_id, goal_id, source_space_id, principal_id, role, status, granted_by_principal_id)
+     select $1, $2, null, $3, 'owner', 'active', $3
+     where not exists (
+       select 1 from memberships
+        where goal_id = $2 and principal_id = $3 and role = 'owner' and status = 'active'
+     )`,
+    [ORG_ID, goalId, OWNER_ID],
   );
 
 

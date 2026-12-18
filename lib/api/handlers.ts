@@ -26,11 +26,13 @@ import {
   coordinationRequestCreateSchema,
   coordinationRespondSchema,
   dependencyCreateSchema,
+  dossierAssembleSchema,
   eventsQuerySchema,
   goalCreateSchema,
   mandateCreateSchema,
   sourceSpaceCreateSchema,
   taskCreateSchema,
+  taskTransitionSchema,
 } from "../validation/schemas";
 import {
   ERROR_CODES,
@@ -570,4 +572,101 @@ export async function submitArtifactVersionHandler(
     pathParams: { versionId },
     execute: (_input, ctx) => getStore().submitArtifactVersion(versionId, ctx),
   });
+}
+
+// ---------------------------------------------------------------------------
+// Gap-closing commands and reads (2026-12-18): task state machine + decision
+// dossier export (doc 02 §6, doc 10 §3F).
+// ---------------------------------------------------------------------------
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/tasks/{taskId}/transition
+// ---------------------------------------------------------------------------
+
+export async function transitionTaskHandler(
+  request: Request,
+  taskId: string,
+): Promise<Response> {
+  const invalid = invalidUuidParams(request, { taskId });
+  if (invalid) return invalid;
+  return handleCommand(request, {
+    operation: "task.transition",
+    capability: "task.transition",
+    schema: taskTransitionSchema,
+    pathParams: { taskId },
+    execute: (input, ctx) => getStore().transitionTask(taskId, input, ctx),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/goals/{goalId}/dossier
+// ---------------------------------------------------------------------------
+
+export async function assembleDecisionDossierHandler(
+  request: Request,
+  goalId: string,
+): Promise<Response> {
+  const invalid = invalidUuidParams(request, { goalId });
+  if (invalid) return invalid;
+  return handleCommand(request, {
+    operation: "dossier.assemble",
+    capability: "dossier.assemble",
+    schema: dossierAssembleSchema,
+    pathParams: { goalId },
+    execute: (input, ctx) => getStore().assembleDecisionDossier(goalId, input, ctx),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/v1/goals/{goalId}/dossier — public read (like Space View): anonymous callers
+// may inspect the assembled dossier; the goal must exist and a dossier must have been
+// assembled, otherwise 404 with the specific code (GOAL_NOT_FOUND / DOSSIER_NOT_FOUND).
+// ---------------------------------------------------------------------------
+
+export async function getDecisionDossierHandler(
+  request: Request,
+  goalId: string,
+): Promise<Response> {
+  const requestId = getRequestId(request);
+
+  const principal = await getSessionPrincipal(request);
+  if (principal && !principalHasCapability(principal, "dossier.read")) {
+    return errorResponse(
+      403,
+      ERROR_CODES.FORBIDDEN,
+      "The caller is not authorized to perform this operation.",
+      requestId,
+      { operation: "dossier.read" },
+    );
+  }
+
+  const param = parseGoalIdParam(goalId);
+  if (!param.ok) {
+    return errorResponse(param.status, param.code, param.message, requestId);
+  }
+
+  try {
+    const goal = await getStore().getGoal(param.value);
+    if (!goal) {
+      return errorResponse(
+        404,
+        "GOAL_NOT_FOUND",
+        "Resource not found or not visible.",
+        requestId,
+      );
+    }
+    const dossier = await getStore().getDecisionDossier(param.value);
+    if (!dossier) {
+      return errorResponse(
+        404,
+        "DOSSIER_NOT_FOUND",
+        "No decision dossier has been assembled for this goal yet.",
+        requestId,
+      );
+    }
+    return jsonResponse({ data: dossier, request_id: requestId }, 200, requestId);
+  } catch (error) {
+    const mapped = toErrorHttpResult(error, requestId);
+    return jsonResponse(mapped.body, mapped.status, requestId);
+  }
 }

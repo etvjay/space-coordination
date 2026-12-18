@@ -292,3 +292,34 @@ export type DependencyCreateInput = z.infer<typeof dependencyCreateSchema>;
 export type MandateCreateInput = z.infer<typeof mandateCreateSchema>;
 export type CoordinationRespondInput = z.infer<typeof coordinationRespondSchema>;
 export type CoordinationDeclineInput = z.infer<typeof coordinationDeclineSchema>;
+
+// ---------------------------------------------------------------------------
+// Task transition + decision dossier (gap-closing, 2026-12-18)
+// ---------------------------------------------------------------------------
+
+/**
+ * POST /api/v1/tasks/{taskId}/transition — the task state machine of doc 02 §6:
+ * draft → ready → in_progress → submitted → completed, plus ready/in_progress → blocked,
+ * blocked → ready and in_progress → canceled. Guard failures (illegal edge, still-blocked
+ * task, task without an accepted artifact) are domain errors (409), not schema errors.
+ */
+export const taskTransitionSchema = z
+  .object({
+    status: z.enum(["ready", "in_progress", "blocked", "submitted", "completed", "canceled"]),
+    note: z.string().trim().min(1).max(2000).optional(),
+  })
+  .strict();
+
+/**
+ * POST /api/v1/goals/{goalId}/dossier — assemble the decision dossier export from
+ * accepted artifact versions only (doc 10 §3F). Empty body is valid: the dossier space is
+ * resolved by name ("Decision Dossier"), or pass source_space_id explicitly.
+ */
+export const dossierAssembleSchema = z
+  .object({
+    source_space_id: uuidSchema.optional(),
+  })
+  .strict();
+
+export type TaskTransitionInput = z.infer<typeof taskTransitionSchema>;
+export type DossierAssembleInput = z.infer<typeof dossierAssembleSchema>;

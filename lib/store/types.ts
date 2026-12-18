@@ -17,11 +17,13 @@ import type {
   CoordinationRequestType,
   CoordinationRespondInput,
   DependencyCreateInput,
+  DossierAssembleInput,
   GoalCreateInput,
   GoalStatus,
   MandateCreateInput,
   SourceSpaceCreateInput,
   TaskCreateInput,
+  TaskTransitionInput,
 } from "../validation/schemas";
 
 export interface Criterion {
@@ -299,7 +301,13 @@ export type StoreErrorCode =
   | "COORDINATION_REQUEST_NOT_ACKNOWLEDGEABLE"
   | "COORDINATION_REQUEST_NOT_RESPONDABLE"
   | "COORDINATION_REQUEST_NOT_DECLINABLE"
-  | "ARTIFACT_VERSION_NOT_SUBMITTABLE";
+  | "ARTIFACT_VERSION_NOT_SUBMITTABLE"
+  // Gap-closing (2026-12-18): task state machine + decision dossier export.
+  | "TASK_TRANSITION_INVALID"
+  | "TASK_STILL_BLOCKED"
+  | "TASK_NOT_COMPLETABLE"
+  | "DOSSIER_NOT_COMPOSABLE"
+  | "DOSSIER_SPACE_NOT_FOUND";
 
 export class StoreError extends Error {
   readonly code: StoreErrorCode;
@@ -382,6 +390,36 @@ export interface SpaceCoordStore {
     versionId: string,
     ctx: CommandContext,
   ): Promise<CommandResult<ArtifactVersionRecord>>;
+  /**
+   * Task state machine (doc 02 §6): draft → ready → in_progress → submitted → completed,
+   * plus ready/in_progress → blocked, blocked → ready and in_progress → canceled.
+   * Guard failures: illegal edge → 409 TASK_TRANSITION_INVALID; blocked → ready with a
+   * pending required dependency → 409 TASK_STILL_BLOCKED; submitted → completed without an
+   * accepted artifact version for the task → 409 TASK_NOT_COMPLETABLE.
+   * Side effects: started_at set on first in_progress, completed_at set on completed;
+   * emits task.transitioned (and task.completed when the task completes).
+   */
+  transitionTask(
+    taskId: string,
+    input: TaskTransitionInput,
+    ctx: CommandContext,
+  ): Promise<CommandResult<TaskRecord>>;
+  /**
+   * Assembles the decision dossier export (doc 10 §3F) from ACCEPTED artifact versions only
+   * plus explicit unresolved items; creates a `decision_dossier` artifact + submitted
+   * version whose stored JSON content is DecisionDossierContent (markdown included).
+   * 404 GOAL_NOT_FOUND; 409 DOSSIER_NOT_COMPOSABLE when the goal has no accepted version;
+   * 422 DOSSIER_SPACE_NOT_FOUND when source_space_id is not in the goal and no space named
+   * "Decision Dossier" exists. Emits artifact.created, artifact_version.created,
+   * dossier.assembled.
+   */
+  assembleDecisionDossier(
+    goalId: string,
+    input: DossierAssembleInput,
+    ctx: CommandContext,
+  ): Promise<CommandResult<DecisionDossierRecord>>;
+  /** Latest assembled dossier for a goal (reads the stored version content), or null. */
+  getDecisionDossier(goalId: string): Promise<DecisionDossierRecord | null>;
   listEvents(goalId: string, after: number, limit: number): Promise<EventPage>;
   getSpaceView(goalId: string): Promise<SpaceViewProjection | null>;
   /** Creates a document metadata row (idempotent per goal + content_sha256) and emits document.uploaded. */
@@ -579,6 +617,111 @@ export interface ArtifactVersionRecord {
   created_at: string;
   submitted_at: string | null;
   simulated: boolean;
+}
+
+// ---------------------------------------------------------------------------
+// Decision dossier export (doc 10 §3F): composed ONLY from accepted artifact versions plus
+// explicit unresolved items. Never from draft or submitted versions.
+// ---------------------------------------------------------------------------
+
+export interface DossierEvidenceAnchor {
+  criterion_id: string;
+  artifact_version_id: string;
+  document_id: string;
+  document_filename: string | null;
+  page_number: number;
+  quote_text: string;
+  locator: string | null;
+}
+
+export interface DossierAcceptedVersion {
+  artifact_version_id: string;
+  artifact_id: string;
+  artifact_name: string;
+  artifact_type: string;
+  version_number: number;
+  acceptance_decision_id: string | null;
+  accepted_by_principal_id: string | null;
+  accepted_at: string | null;
+  reason: string | null;
+}
+
+export interface DossierCriterionState {
+  criterion_id: string;
+  title: string;
+  required: boolean;
+  state: "supported" | "missing";
+  evidence: DossierEvidenceAnchor[];
+  accepted_versions: DossierAcceptedVersion[];
+}
+
+export interface DossierUnresolvedRequest {
+  id: string;
+  title: string;
+  state: string;
+  target_space_id: string;
+}
+
+export interface DossierUnresolvedTask {
+  id: string;
+  title: string;
+  status: string;
+}
+
+export interface DossierPendingDecision {
+  acceptance_decision_id: string;
+  artifact_version_id: string;
+  decision: string;
+  reason: string;
+  created_at: string;
+}
+
+export interface DossierVerificationRun {
+  id: string;
+  artifact_version_id: string;
+  result: string;
+  check_set_id: string;
+  check_set_revision: string;
+  completed_at: string | null;
+}
+
+export interface DossierHumanDecision {
+  acceptance_decision_id: string;
+  artifact_version_id: string;
+  decision: string;
+  reviewer_principal_id: string;
+  reviewer_display_name: string | null;
+  reason: string;
+  created_at: string;
+}
+
+export interface DecisionDossierContent {
+  schema_version: "spacecoord.dossier.v1";
+  generated_at: string;
+  goal: { id: string; title: string; objective: string; criteria_revision: string };
+  assembled_by_principal_id: string;
+  basis: "accepted_versions_only";
+  executive_summary: string;
+  accepted_versions: DossierAcceptedVersion[];
+  criteria: DossierCriterionState[];
+  unresolved: {
+    open_requests: DossierUnresolvedRequest[];
+    blocked_tasks: DossierUnresolvedTask[];
+    uncovered_criteria: string[];
+    pending_decisions: DossierPendingDecision[];
+    unverified_anchor_count: number;
+  };
+  verification_runs: DossierVerificationRun[];
+  human_decisions: DossierHumanDecision[];
+  limitations: string[];
+  disclaimer: string;
+  markdown: string;
+}
+
+export interface DecisionDossierRecord {
+  artifact: ArtifactRecord;
+  artifact_version: ArtifactVersionRecord;
+  content: DecisionDossierContent;
 }
 
 export interface EvidenceRecord {

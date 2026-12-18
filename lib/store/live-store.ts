@@ -17,6 +17,7 @@
  * BACKEND_UNAVAILABLE). There is NO fallback to the mock store.
  */
 
+import { createHash } from "node:crypto";
 import type {
   AcceptanceDecisionInput,
   AcceptanceDecisionRecord,
@@ -31,6 +32,8 @@ import type {
   CoordinationResponseRecord,
   CreateExecutionInput,
   Criterion,
+  DecisionDossierContent,
+  DecisionDossierRecord,
   DependencyRecord,
   DocumentCreateInput,
   DocumentExtractionStatus,
@@ -38,6 +41,14 @@ import type {
   DocumentPageRecord,
   DocumentRecord,
   DomainEventRecord,
+  DossierAcceptedVersion,
+  DossierCriterionState,
+  DossierEvidenceAnchor,
+  DossierHumanDecision,
+  DossierPendingDecision,
+  DossierUnresolvedRequest,
+  DossierUnresolvedTask,
+  DossierVerificationRun,
   EventPage,
   EvidenceRecord,
   EvidenceRowInput,
@@ -63,10 +74,12 @@ import type {
   CoordinationRequestCreateInput,
   CoordinationRespondInput,
   DependencyCreateInput,
+  DossierAssembleInput,
   GoalCreateInput,
   MandateCreateInput,
   SourceSpaceCreateInput,
   TaskCreateInput,
+  TaskTransitionInput,
 } from "../validation/schemas";
 import type { DbClient, DbExecutor } from "../db/client";
 import { getPgDbClientFromEnv } from "../db/client";
@@ -348,6 +361,7 @@ interface TaskRow {
   priority: string;
   status: string;
   due_at: Date | string | null;
+  started_at: Date | string | null;
   completed_at: Date | string | null;
   created_by_principal_id: string;
   created_at: Date | string;
@@ -725,6 +739,241 @@ function mapCoordinationResponse(
     created_at: iso(row.created_at),
     simulated: false,
   };
+}
+
+// ---------------------------------------------------------------------------
+// Gap-closing command shapes and helpers (task state machine + decision dossier)
+// ---------------------------------------------------------------------------
+
+/**
+ * Task state machine (docs/implementation/02-domain-model-and-database.md §6): the allowed
+ * edges are exactly these eight. Same-state transitions and every other pair are rejected
+ * with TASK_TRANSITION_INVALID.
+ */
+const TASK_TRANSITION_EDGES: ReadonlySet<string> = new Set([
+  "draft->ready",
+  "ready->in_progress",
+  "ready->blocked",
+  "in_progress->blocked",
+  "blocked->ready",
+  "in_progress->submitted",
+  "submitted->completed",
+  "in_progress->canceled",
+]);
+
+function isAllowedTaskTransition(fromStatus: string, toStatus: string): boolean {
+  return TASK_TRANSITION_EDGES.has(`${fromStatus}->${toStatus}`);
+}
+
+interface AcceptedVersionRow extends ArtifactVersionRow {
+  artifact_name: string;
+  artifact_type: string;
+  acceptance_decision_id: string | null;
+  reviewer_principal_id: string | null;
+  acceptance_reason: string | null;
+  accepted_at: Date | string | null;
+}
+
+interface DossierEvidenceRow {
+  criterion_id: string;
+  artifact_version_id: string;
+  document_id: string | null;
+  page_number: number | string | null;
+  quote_text: string | null;
+  locator: string | null;
+  original_filename: string | null;
+}
+
+interface DossierOpenRequestRow {
+  id: string;
+  title: string;
+  state: string;
+  target_space_id: string;
+}
+
+interface DossierBlockedTaskRow {
+  id: string;
+  title: string;
+  status: string;
+}
+
+interface DossierPendingDecisionRow {
+  acceptance_decision_id: string;
+  artifact_version_id: string;
+  decision: string;
+  reason: string;
+  created_at: Date | string;
+}
+
+interface DossierVerificationRunRow {
+  id: string;
+  artifact_version_id: string;
+  result: string;
+  check_set_id: string;
+  check_set_revision: string;
+  completed_at: Date | string | null;
+}
+
+interface DossierHumanDecisionRow {
+  acceptance_decision_id: string;
+  artifact_version_id: string;
+  decision: string;
+  reviewer_principal_id: string;
+  reviewer_display_name: string | null;
+  reason: string;
+  created_at: Date | string;
+}
+
+/** Explicit limitations carried by every dossier (doc 10 §3F: limitations/disclaimer). */
+const DOSSIER_LIMITATIONS: readonly string[] = [
+  "Verification is structural only: a valid page anchor proves the quoted passage occurs on the cited document page; it does not certify truth, authenticity, currency, compliance or correct interpretation.",
+  "This dossier is composed exclusively from accepted artifact versions; draft, submitted, under_review, revision_requested and rejected versions are excluded.",
+  "Unresolved items are listed explicitly and are never averaged as zero or collapsed into a score: open requests, blocked tasks, uncovered criteria and pending decisions remain visible gaps.",
+  "There is no deterministic conflict detection: contradicting sources or statements are not automatically reconciled or flagged by this composition.",
+];
+
+const DOSSIER_DISCLAIMER =
+  "FICTIONAL DEMONSTRATION MATERIAL — this dossier is a buildathon demonstration artefact, not legal, security or investment advice.";
+
+/** Deterministic markdown rendering of a composed dossier (doc 10 §3F). */
+function renderDecisionDossierMarkdown(
+  content: Omit<DecisionDossierContent, "markdown">,
+): string {
+  const lines: string[] = [];
+  lines.push(`# Decision dossier — ${content.goal.title}`);
+  lines.push("");
+  lines.push("## Executive summary");
+  lines.push("");
+  lines.push(content.executive_summary);
+  lines.push("");
+  lines.push(`- Goal: ${content.goal.title}`);
+  lines.push(`- Objective: ${content.goal.objective}`);
+  lines.push(`- Criteria revision: ${content.goal.criteria_revision}`);
+  lines.push(
+    `- Basis: accepted versions only (${content.accepted_versions.length} accepted artifact version(s))`,
+  );
+  lines.push(`- Assembled by principal: ${content.assembled_by_principal_id}`);
+  lines.push(`- Generated at: ${content.generated_at}`);
+  lines.push("");
+  lines.push("## Criteria");
+  lines.push("");
+  for (const criterion of content.criteria) {
+    lines.push(`### ${criterion.title} (${criterion.criterion_id}) — ${criterion.state}`);
+    if (criterion.evidence.length === 0) {
+      lines.push("- no valid evidence in accepted versions");
+    } else {
+      for (const anchor of criterion.evidence) {
+        const source = anchor.document_filename ?? anchor.document_id;
+        lines.push(
+          `- "${anchor.quote_text}" — ${source} p.${anchor.page_number} (version ${anchor.artifact_version_id})`,
+        );
+      }
+    }
+    lines.push("");
+  }
+  lines.push("## Unresolved items");
+  lines.push("");
+  lines.push(
+    `- Open requests: ${
+      content.unresolved.open_requests.length === 0
+        ? "none"
+        : String(content.unresolved.open_requests.length)
+    }`,
+  );
+  for (const request of content.unresolved.open_requests) {
+    lines.push(`  - ${request.title} (${request.state}, target space ${request.target_space_id})`);
+  }
+  lines.push(
+    `- Blocked tasks: ${
+      content.unresolved.blocked_tasks.length === 0
+        ? "none"
+        : String(content.unresolved.blocked_tasks.length)
+    }`,
+  );
+  for (const task of content.unresolved.blocked_tasks) {
+    lines.push(`  - ${task.title} (${task.status})`);
+  }
+  lines.push(
+    `- Uncovered required criteria: ${
+      content.unresolved.uncovered_criteria.length === 0
+        ? "none"
+        : content.unresolved.uncovered_criteria.join(", ")
+    }`,
+  );
+  lines.push(
+    `- Pending decisions: ${
+      content.unresolved.pending_decisions.length === 0
+        ? "none"
+        : String(content.unresolved.pending_decisions.length)
+    }`,
+  );
+  for (const decision of content.unresolved.pending_decisions) {
+    lines.push(
+      `  - ${decision.decision} on version ${decision.artifact_version_id}: ${decision.reason}`,
+    );
+  }
+  lines.push(
+    `- Unverified evidence anchors excluded: ${content.unresolved.unverified_anchor_count}`,
+  );
+  lines.push("");
+  lines.push("## Verification results");
+  lines.push("");
+  if (content.verification_runs.length === 0) {
+    lines.push("- none");
+  } else {
+    for (const run of content.verification_runs) {
+      lines.push(
+        `- ${run.result} — ${run.check_set_id} ${run.check_set_revision} (version ${run.artifact_version_id}, completed ${run.completed_at ?? "unknown"})`,
+      );
+    }
+  }
+  lines.push("");
+  lines.push("## Human decisions");
+  lines.push("");
+  if (content.human_decisions.length === 0) {
+    lines.push("- none");
+  } else {
+    for (const decision of content.human_decisions) {
+      lines.push(
+        `- ${decision.decision} — ${
+          decision.reviewer_display_name ?? decision.reviewer_principal_id
+        } (version ${decision.artifact_version_id}, ${decision.created_at}): ${decision.reason}`,
+      );
+    }
+  }
+  lines.push("");
+  lines.push("## Limitations");
+  lines.push("");
+  for (const limitation of content.limitations) {
+    lines.push(`- ${limitation}`);
+  }
+  lines.push("");
+  lines.push(content.disclaimer);
+  return lines.join("\n");
+}
+
+/**
+ * Parses a stored dossier JSON payload. Returns null when the bytes are not a
+ * spacecoord.dossier.v1 document so callers can answer 503 instead of serving garbage.
+ */
+function parseDecisionDossierContent(text: string): DecisionDossierContent | null {
+  let parsed: unknown;
+  try {
+    parsed = JSON.parse(text);
+  } catch {
+    return null;
+  }
+  if (parsed === null || typeof parsed !== "object" || Array.isArray(parsed)) return null;
+  const record = parsed as Record<string, unknown>;
+  if (
+    record.schema_version !== "spacecoord.dossier.v1" ||
+    typeof record.markdown !== "string" ||
+    !Array.isArray(record.criteria) ||
+    !Array.isArray(record.accepted_versions)
+  ) {
+    return null;
+  }
+  return parsed as DecisionDossierContent;
 }
 
 // ---------------------------------------------------------------------------
@@ -1657,6 +1906,161 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
       );
     },
 
+    async transitionTask(
+      taskId: string,
+      input: TaskTransitionInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<TaskRecord>> {
+      return withDb("transitionTask", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "task.transition";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { task_id: taskId, ...input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") return idem.response as CommandResult<TaskRecord>;
+
+          const currentResult = await tx.query<TaskRow>(
+            "select * from tasks where id = $1 for update",
+            [taskId],
+          );
+          const current = currentResult.rows[0];
+          if (!current) {
+            throw new StoreError("TASK_NOT_FOUND", "Task not found or not visible.", 404, {
+              task_id: taskId,
+            });
+          }
+
+          const fromStatus = current.status;
+          const toStatus = input.status;
+          if (!isAllowedTaskTransition(fromStatus, toStatus)) {
+            throw new StoreError(
+              "TASK_TRANSITION_INVALID",
+              `Task transition ${fromStatus} → ${toStatus} is not permitted by the task state machine (doc 02 §6).`,
+              409,
+              { task_id: taskId, from_status: fromStatus, to_status: toStatus },
+            );
+          }
+
+          // blocked → ready requires every required dependency to be resolved (doc 05 §8).
+          if (fromStatus === "blocked" && toStatus === "ready") {
+            const pendingResult = await tx.query<{ count: number }>(
+              `select count(*)::int as count
+                 from dependencies
+                where dependent_task_id = $1
+                  and dependency_kind = 'required'
+                  and state = 'pending'`,
+              [taskId],
+            );
+            const pendingRequired = pendingResult.rows[0]?.count ?? 0;
+            if (pendingRequired > 0) {
+              throw new StoreError(
+                "TASK_STILL_BLOCKED",
+                `Task still has ${pendingRequired} pending required ${
+                  pendingRequired === 1 ? "dependency" : "dependencies"
+                }; it cannot return to ready.`,
+                409,
+                { task_id: taskId, pending_required_dependencies: pendingRequired },
+              );
+            }
+          }
+
+          // submitted → completed requires at least one accepted artifact version for the task.
+          if (fromStatus === "submitted" && toStatus === "completed") {
+            const acceptedResult = await tx.query<{ id: string }>(
+              `select av.id
+                 from artifact_versions av
+                 join artifacts a on a.id = av.artifact_id
+                where a.task_id = $1 and av.status = 'accepted'
+                limit 1`,
+              [taskId],
+            );
+            if (!acceptedResult.rows[0]) {
+              throw new StoreError(
+                "TASK_NOT_COMPLETABLE",
+                "A task can only be completed when it has at least one accepted artifact version.",
+                409,
+                { task_id: taskId },
+              );
+            }
+          }
+
+          // Side effects: started_at on first in_progress, completed_at on completed
+          // (tasks check: completed requires completed_at and completed_at >= started_at).
+          const updatedResult = await tx.query<TaskRow>(
+            `update tasks
+                set status = $2,
+                    updated_at = now(),
+                    started_at = case
+                      when $2 = 'in_progress' and started_at is null then now()
+                      else started_at
+                    end,
+                    completed_at = case
+                      when $2 = 'completed' then now()
+                      else completed_at
+                    end
+              where id = $1
+              returning *`,
+            [taskId, toStatus],
+          );
+          const updated = updatedResult.rows[0];
+          if (!updated) throw new Error("tasks update returned no row");
+          const task = mapTask(updated);
+
+          const event = await insertEvent(tx, {
+            organizationId: current.organization_id,
+            goalId: current.goal_id,
+            sourceSpaceId: current.source_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "task.transitioned",
+            aggregateType: "task",
+            aggregateId: task.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              task_id: task.id,
+              goal_id: task.goal_id,
+              source_space_id: task.source_space_id,
+              from_status: fromStatus,
+              to_status: toStatus,
+              ...(input.note === undefined ? {} : { note: input.note }),
+              simulated: false,
+            },
+          });
+
+          if (toStatus === "completed") {
+            await insertEvent(tx, {
+              organizationId: current.organization_id,
+              goalId: current.goal_id,
+              sourceSpaceId: current.source_space_id,
+              actorPrincipalId: ctx.principalId,
+              actorType: "human",
+              eventType: "task.completed",
+              aggregateType: "task",
+              aggregateId: task.id,
+              traceId: ctx.traceId,
+              idempotencyKey: ctx.idempotencyKey,
+              data: {
+                task_id: task.id,
+                goal_id: task.goal_id,
+                source_space_id: task.source_space_id,
+                completed_at: updated.completed_at === null ? null : iso(updated.completed_at),
+                simulated: false,
+              },
+            });
+          }
+
+          const result: CommandResult<TaskRecord> = { data: task, event };
+          await completeIdempotent(tx, idem.id, 200, result);
+          return result;
+        }),
+      );
+    },
+
     async createMandate(
       goalId: string,
       sourceSpaceId: string,
@@ -2159,6 +2563,547 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
           return result;
         }),
       );
+    },
+
+    async assembleDecisionDossier(
+      goalId: string,
+      input: DossierAssembleInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<DecisionDossierRecord>> {
+      return withDb("assembleDecisionDossier", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "dossier.assemble";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { goal_id: goalId, ...input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") return idem.response as CommandResult<DecisionDossierRecord>;
+
+          // 1. Load the goal.
+          const goalResult = await tx.query<GoalRow>("select * from goal_spaces where id = $1", [
+            goalId,
+          ]);
+          const goalRow = goalResult.rows[0];
+          if (!goalRow) {
+            throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+              goal_id: goalId,
+            });
+          }
+          const goal = mapGoal(goalRow);
+
+          // 2. Accepted versions of the goal — the only composable basis.
+          const acceptedResult = await tx.query<AcceptedVersionRow>(
+            `select av.*, a.name as artifact_name, a.artifact_type,
+                    ad.id as acceptance_decision_id, ad.reviewer_principal_id,
+                    ad.reason as acceptance_reason, ad.created_at as accepted_at
+               from artifact_versions av
+               join artifacts a on a.id = av.artifact_id
+               left join lateral (
+                 select d.*
+                   from acceptance_decisions d
+                  where d.artifact_version_id = av.id
+                    and d.decision = 'accepted'
+                  order by d.created_at desc
+                  limit 1
+               ) ad on true
+              where a.goal_id = $1
+                and av.status = 'accepted'
+              order by av.created_at asc, av.id asc`,
+            [goalId],
+          );
+          if (acceptedResult.rows.length === 0) {
+            throw new StoreError(
+              "DOSSIER_NOT_COMPOSABLE",
+              "The decision dossier composes only from accepted artifact versions; this goal has none yet.",
+              409,
+              { goal_id: goalId },
+            );
+          }
+          const acceptedVersions: DossierAcceptedVersion[] = acceptedResult.rows.map((row) => ({
+            artifact_version_id: row.id,
+            artifact_id: row.artifact_id,
+            artifact_name: row.artifact_name,
+            artifact_type: row.artifact_type,
+            version_number: Number(row.version_number),
+            acceptance_decision_id: row.acceptance_decision_id,
+            accepted_by_principal_id: row.reviewer_principal_id,
+            accepted_at: row.accepted_at === null ? null : iso(row.accepted_at),
+            reason: row.acceptance_reason,
+          }));
+
+          // 3. Resolve the dossier Source Space: explicit id, or by "dossier" name.
+          let dossierSpaceId: string | undefined;
+          if (input.source_space_id !== undefined) {
+            const spaceResult = await tx.query<{ id: string }>(
+              "select id from source_spaces where id = $1 and goal_id = $2",
+              [input.source_space_id, goalId],
+            );
+            dossierSpaceId = spaceResult.rows[0]?.id;
+            if (!dossierSpaceId) {
+              throw new StoreError(
+                "DOSSIER_SPACE_NOT_FOUND",
+                "source_space_id must reference a Source Space in this Goal Space.",
+                422,
+                { goal_id: goalId, source_space_id: input.source_space_id },
+              );
+            }
+          } else {
+            const spaceResult = await tx.query<{ id: string }>(
+              `select id
+                 from source_spaces
+                where goal_id = $1 and lower(name) like '%dossier%'
+                order by created_at asc, id asc
+                limit 1`,
+              [goalId],
+            );
+            dossierSpaceId = spaceResult.rows[0]?.id;
+            if (!dossierSpaceId) {
+              throw new StoreError(
+                "DOSSIER_SPACE_NOT_FOUND",
+                'No Source Space named like "Decision Dossier" exists in this Goal Space; create one or pass source_space_id.',
+                422,
+                { goal_id: goalId },
+              );
+            }
+          }
+
+          // 4. Evidence anchors from the accepted versions, validated like evidence_completeness.
+          const acceptedVersionIds = acceptedVersions.map((version) => version.artifact_version_id);
+          const evidenceResult = await tx.query<DossierEvidenceRow>(
+            `select e.criterion_id, e.artifact_version_id, e.document_id, e.page_number,
+                    e.quote_text, e.locator, d.original_filename
+               from evidence e
+               left join documents d on d.id = e.document_id
+              where e.artifact_version_id = any($1::uuid[])
+              order by e.created_at asc, e.id asc`,
+            [acceptedVersionIds],
+          );
+          const evidenceRows = evidenceResult.rows;
+          const documentIds = [
+            ...new Set(
+              evidenceRows
+                .map((row) => row.document_id)
+                .filter((id): id is string => id !== null),
+            ),
+          ];
+          const pageTexts = new Map<string, string>();
+          if (documentIds.length > 0) {
+            const pagesResult = await tx.query<{
+              document_id: string;
+              page_number: number;
+              extracted_text: string;
+            }>("select document_id, page_number, extracted_text from document_pages where document_id = any($1)", [
+              documentIds,
+            ]);
+            for (const page of pagesResult.rows) {
+              pageTexts.set(`${page.document_id}:${page.page_number}`, page.extracted_text);
+            }
+          }
+          const rubricIds = new Set(goal.definition_of_done.map((criterion) => criterion.id));
+          const anchorsByCriterion = new Map<string, DossierEvidenceAnchor[]>();
+          let unverifiedAnchorCount = 0;
+          for (const row of evidenceRows) {
+            const pageText =
+              row.document_id !== null && row.page_number !== null
+                ? pageTexts.get(`${row.document_id}:${row.page_number}`)
+                : undefined;
+            const valid =
+              rubricIds.has(row.criterion_id) &&
+              row.document_id !== null &&
+              row.page_number !== null &&
+              typeof row.quote_text === "string" &&
+              checkQuoteVerbatim({ quote_text: row.quote_text, page_text: pageText ?? "" }).passed;
+            if (
+              !valid ||
+              row.document_id === null ||
+              row.page_number === null ||
+              typeof row.quote_text !== "string"
+            ) {
+              unverifiedAnchorCount += 1;
+              continue;
+            }
+            const anchor: DossierEvidenceAnchor = {
+              criterion_id: row.criterion_id,
+              artifact_version_id: row.artifact_version_id,
+              document_id: row.document_id,
+              document_filename: row.original_filename,
+              page_number: Number(row.page_number),
+              quote_text: row.quote_text,
+              locator: row.locator,
+            };
+            const existing = anchorsByCriterion.get(row.criterion_id) ?? [];
+            existing.push(anchor);
+            anchorsByCriterion.set(row.criterion_id, existing);
+          }
+
+          // 5. Criteria straight from the goal rubric.
+          const criteria: DossierCriterionState[] = goal.definition_of_done.map((criterion) => {
+            const evidence = anchorsByCriterion.get(criterion.id) ?? [];
+            const contributing = new Set(evidence.map((anchor) => anchor.artifact_version_id));
+            return {
+              criterion_id: criterion.id,
+              title: criterion.title,
+              required: criterion.mandatory !== false,
+              state: evidence.length >= 1 ? "supported" : "missing",
+              evidence,
+              accepted_versions: acceptedVersions.filter((version) =>
+                contributing.has(version.artifact_version_id),
+              ),
+            };
+          });
+          const requiredCriteria = criteria.filter((criterion) => criterion.required);
+          const coveredRequired = requiredCriteria.filter(
+            (criterion) => criterion.state === "supported",
+          ).length;
+          const totalRequired = requiredCriteria.length;
+          const uncoveredCriteria = requiredCriteria
+            .filter((criterion) => criterion.state === "missing")
+            .map((criterion) => criterion.criterion_id);
+
+          // 6. Explicit unresolved items — never averaged as zero.
+          const openRequestsResult = await tx.query<DossierOpenRequestRow>(
+            `select id, title, state, target_space_id
+               from coordination_requests
+              where goal_id = $1
+                and state in ('open', 'acknowledged', 'in_progress', 'disputed')
+              order by created_at asc, id asc`,
+            [goalId],
+          );
+          const blockedTasksResult = await tx.query<DossierBlockedTaskRow>(
+            `select id, title, status
+               from tasks
+              where goal_id = $1 and status = 'blocked'
+              order by created_at asc, id asc`,
+            [goalId],
+          );
+          const pendingDecisionsResult = await tx.query<DossierPendingDecisionRow>(
+            `select d.id as acceptance_decision_id, d.artifact_version_id, d.decision,
+                    d.reason, d.created_at
+               from acceptance_decisions d
+               join artifact_versions av on av.id = d.artifact_version_id
+               join artifacts a on a.id = av.artifact_id
+              where a.goal_id = $1 and d.decision in ('revision_requested', 'rejected')
+              order by d.created_at desc, d.id desc`,
+            [goalId],
+          );
+          const unresolved = {
+            open_requests: openRequestsResult.rows.map(
+              (row): DossierUnresolvedRequest => ({
+                id: row.id,
+                title: row.title,
+                state: row.state,
+                target_space_id: row.target_space_id,
+              }),
+            ),
+            blocked_tasks: blockedTasksResult.rows.map(
+              (row): DossierUnresolvedTask => ({
+                id: row.id,
+                title: row.title,
+                status: row.status,
+              }),
+            ),
+            uncovered_criteria: uncoveredCriteria,
+            pending_decisions: pendingDecisionsResult.rows.map(
+              (row): DossierPendingDecision => ({
+                acceptance_decision_id: row.acceptance_decision_id,
+                artifact_version_id: row.artifact_version_id,
+                decision: row.decision,
+                reason: row.reason,
+                created_at: iso(row.created_at),
+              }),
+            ),
+            unverified_anchor_count: unverifiedAnchorCount,
+          };
+
+          // 7. Verification history and human decisions.
+          const verificationRunsResult = await tx.query<DossierVerificationRunRow>(
+            `select vr.id, vr.artifact_version_id, vr.result, vr.check_set_id,
+                    vr.check_set_revision, vr.completed_at
+               from verification_runs vr
+               join artifact_versions av on av.id = vr.artifact_version_id
+               join artifacts a on a.id = av.artifact_id
+              where a.goal_id = $1
+              order by vr.created_at asc, vr.id asc`,
+            [goalId],
+          );
+          const humanDecisionsResult = await tx.query<DossierHumanDecisionRow>(
+            `select d.id as acceptance_decision_id, d.artifact_version_id, d.decision,
+                    d.reviewer_principal_id, p.display_name as reviewer_display_name,
+                    d.reason, d.created_at
+               from acceptance_decisions d
+               join artifact_versions av on av.id = d.artifact_version_id
+               join artifacts a on a.id = av.artifact_id
+               left join principals p on p.id = d.reviewer_principal_id
+              where a.goal_id = $1
+              order by d.created_at asc, d.id asc`,
+            [goalId],
+          );
+          const verificationRuns: DossierVerificationRun[] = verificationRunsResult.rows.map(
+            (row) => ({
+              id: row.id,
+              artifact_version_id: row.artifact_version_id,
+              result: row.result,
+              check_set_id: row.check_set_id,
+              check_set_revision: row.check_set_revision,
+              completed_at: row.completed_at === null ? null : iso(row.completed_at),
+            }),
+          );
+          const humanDecisions: DossierHumanDecision[] = humanDecisionsResult.rows.map((row) => ({
+            acceptance_decision_id: row.acceptance_decision_id,
+            artifact_version_id: row.artifact_version_id,
+            decision: row.decision,
+            reviewer_principal_id: row.reviewer_principal_id,
+            reviewer_display_name: row.reviewer_display_name,
+            reason: row.reason,
+            created_at: iso(row.created_at),
+          }));
+
+          // 8. Compose the deterministic dossier content.
+          const baseContent: Omit<DecisionDossierContent, "markdown"> = {
+            schema_version: "spacecoord.dossier.v1",
+            generated_at: new Date().toISOString(),
+            goal: {
+              id: goal.id,
+              title: goal.title,
+              objective: goal.objective,
+              criteria_revision: goal.criteria_revision,
+            },
+            assembled_by_principal_id: ctx.principalId,
+            basis: "accepted_versions_only",
+            accepted_versions: acceptedVersions,
+            executive_summary: `Decision dossier for "${goal.title}" (criteria ${goal.criteria_revision}): ${coveredRequired} of ${totalRequired} required criteria are supported by valid page-anchored evidence in ${acceptedVersions.length} accepted artifact version(s). Explicit unresolved items: ${unresolved.open_requests.length} open request(s), ${unresolved.blocked_tasks.length} blocked task(s), ${uncoveredCriteria.length} uncovered criterion/criteria, ${unresolved.pending_decisions.length} pending decision(s). Composed from accepted versions only; verification is structural and does not certify truth, authenticity or compliance.`,
+            criteria,
+            unresolved,
+            verification_runs: verificationRuns,
+            human_decisions: humanDecisions,
+            limitations: [...DOSSIER_LIMITATIONS],
+            disclaimer: DOSSIER_DISCLAIMER,
+          };
+          const content: DecisionDossierContent = {
+            ...baseContent,
+            markdown: renderDecisionDossierMarkdown(baseContent),
+          };
+
+          // 9. Persist artifact + submitted version through the storage seam.
+          const storage = resolveDocumentStorage();
+          if (!storage) {
+            throw new StoreError(
+              "BACKEND_NOT_CONFIGURED",
+              "Decision dossier content storage is not configured. Set the Supabase storage env vars or SPACECOORD_DOCUMENT_DIR, matching the document pipeline requirements.",
+              503,
+              { backend: "none" },
+            );
+          }
+          const artifactName = `Decision dossier — ${goal.title}`.slice(0, 200);
+          const artifactInsert = await tx.query<ArtifactRow>(
+            `insert into artifacts (
+               organization_id, goal_id, source_space_id, task_id, name, artifact_type,
+               current_version_number, created_by_principal_id
+             ) values ($1, $2, $3, null, $4, 'decision_dossier', 1, $5)
+             returning *`,
+            [goal.organization_id, goalId, dossierSpaceId, artifactName, ctx.principalId],
+          );
+          const artifactRow = artifactInsert.rows[0];
+          if (!artifactRow) throw new Error("artifacts insert returned no row");
+
+          const objectPath = `goals/${goalId}/artifacts/${artifactRow.id}/v1.json`;
+          const storageKey =
+            storage.backend === "supabase"
+              ? `supabase:${getConfig().supabaseStorageBucket ?? "documents"}/${objectPath}`
+              : storage.backend === "local_disk"
+                ? `local-disk:${objectPath}`
+                : `mock-memory:${objectPath}`;
+          const contentBytes = new TextEncoder().encode(JSON.stringify(content));
+          const contentSha256 = createHash("sha256").update(contentBytes).digest("hex");
+          try {
+            await storage.put(storageKey, contentBytes, "application/json");
+          } catch {
+            throw new StoreError(
+              "BACKEND_UNAVAILABLE",
+              "Persisting the decision dossier content failed.",
+              503,
+              { backend: storage.backend },
+            );
+          }
+
+          const sourceRefs = acceptedVersions.map((version) => ({
+            type: "artifact_version",
+            id: version.artifact_version_id,
+          }));
+          const versionInsert = await tx.query<ArtifactVersionRow>(
+            `insert into artifact_versions (
+               artifact_id, version_number, content_type, storage_key, content_sha256,
+               created_by_principal_id, execution_id, status, source_refs, submitted_at
+             ) values ($1, 1, 'application/json', $2, $3, $4, null, 'submitted', $5::jsonb, now())
+             returning *`,
+            [artifactRow.id, storageKey, contentSha256, ctx.principalId, JSON.stringify(sourceRefs)],
+          );
+          const versionRow = versionInsert.rows[0];
+          if (!versionRow) throw new Error("artifact_versions insert returned no row");
+
+          const artifact = mapArtifact(artifactRow);
+          const artifactVersion = mapArtifactVersion(versionRow);
+
+          await insertEvent(tx, {
+            organizationId: artifact.organization_id,
+            goalId: artifact.goal_id,
+            sourceSpaceId: artifact.source_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "artifact.created",
+            aggregateType: "artifact",
+            aggregateId: artifact.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              artifact_id: artifact.id,
+              task_id: artifact.task_id,
+              name: artifact.name,
+              artifact_type: artifact.artifact_type,
+              simulated: false,
+            },
+          });
+          await insertEvent(tx, {
+            organizationId: artifact.organization_id,
+            goalId: artifact.goal_id,
+            sourceSpaceId: artifact.source_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "artifact_version.created",
+            aggregateType: "artifact_version",
+            aggregateId: artifactVersion.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              artifact_version_id: artifactVersion.id,
+              artifact_id: artifact.id,
+              version_number: artifactVersion.version_number,
+              status: artifactVersion.status,
+              execution_id: null,
+              content_sha256: artifactVersion.content_sha256,
+              source_ref_count: sourceRefs.length,
+              simulated: false,
+            },
+          });
+          const assembledEvent = await insertEvent(tx, {
+            organizationId: artifact.organization_id,
+            goalId,
+            sourceSpaceId: artifact.source_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "dossier.assembled",
+            aggregateType: "goal",
+            aggregateId: goalId,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              goal_id: goalId,
+              artifact_id: artifact.id,
+              artifact_version_id: artifactVersion.id,
+              accepted_version_count: acceptedVersions.length,
+              criteria_supported: coveredRequired,
+              criteria_required: totalRequired,
+              unresolved_count:
+                unresolved.open_requests.length +
+                unresolved.blocked_tasks.length +
+                unresolved.uncovered_criteria.length +
+                unresolved.pending_decisions.length,
+              simulated: false,
+            },
+          });
+
+          const result: CommandResult<DecisionDossierRecord> = {
+            data: { artifact, artifact_version: artifactVersion, content },
+            event: assembledEvent,
+          };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async getDecisionDossier(goalId: string): Promise<DecisionDossierRecord | null> {
+      const stored = await withDb(
+        "getDecisionDossier",
+        (db) =>
+          db.transaction(async (tx) => {
+            const artifactResult = await tx.query<ArtifactRow>(
+              `select * from artifacts
+                where goal_id = $1 and artifact_type = 'decision_dossier'
+                order by created_at desc, id desc
+                limit 1`,
+              [goalId],
+            );
+            const artifactRow = artifactResult.rows[0];
+            if (!artifactRow) return null;
+            const versionResult = await tx.query<ArtifactVersionRow>(
+              `select * from artifact_versions
+                where artifact_id = $1 and version_number = $2`,
+              [artifactRow.id, artifactRow.current_version_number],
+            );
+            const versionRow = versionResult.rows[0];
+            if (!versionRow) {
+              throw new StoreError(
+                "BACKEND_UNAVAILABLE",
+                "The stored decision dossier version is missing.",
+                503,
+                { goal_id: goalId, artifact_id: artifactRow.id },
+              );
+            }
+            return {
+              artifact: mapArtifact(artifactRow),
+              artifact_version: mapArtifactVersion(versionRow),
+              storage_key: versionRow.storage_key,
+            };
+          }),
+      );
+      if (!stored) return null;
+
+      const storage = resolveDocumentStorage();
+      if (!storage) {
+        throw new StoreError(
+          "BACKEND_UNAVAILABLE",
+          "Decision dossier content storage is not configured.",
+          503,
+          { backend: "none" },
+        );
+      }
+      let bytes: Uint8Array | null;
+      try {
+        bytes = await storage.get(stored.storage_key);
+      } catch {
+        throw new StoreError(
+          "BACKEND_UNAVAILABLE",
+          "Reading the stored decision dossier content failed.",
+          503,
+          { backend: storage.backend },
+        );
+      }
+      if (!bytes) {
+        throw new StoreError(
+          "BACKEND_UNAVAILABLE",
+          "The stored decision dossier content was not found.",
+          503,
+          { backend: storage.backend },
+        );
+      }
+      const content = parseDecisionDossierContent(new TextDecoder().decode(bytes));
+      if (!content) {
+        throw new StoreError(
+          "BACKEND_UNAVAILABLE",
+          "The stored decision dossier content could not be parsed.",
+          503,
+          { backend: storage.backend },
+        );
+      }
+      return {
+        artifact: stored.artifact,
+        artifact_version: stored.artifact_version,
+        content,
+      };
     },
 
     async listEvents(goalId: string, after: number, limit: number): Promise<EventPage> {

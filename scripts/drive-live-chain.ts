@@ -207,7 +207,31 @@ async function main(): Promise<void> {
       : ((acceptanceRecord.decision as string | undefined) ?? null);
   console.error(`acceptance decision=${acceptanceDecisionValue}`);
 
-  // 5. Read the public projection and report the measured state.
+  // 5. Assemble the decision dossier export from accepted versions only (doc 10 §3F).
+  const dossier = await post(
+    baseUrl,
+    token,
+    `/api/v1/goals/${goalId}/dossier`,
+    `drive-live:dossier:${runId}`,
+  );
+  const dossierData = dataOf(dossier.body);
+  if (dossier.status !== 201 && dossier.status !== 200) {
+    throw new Error(`dossier assembly failed (HTTP ${dossier.status}): ${JSON.stringify(dossier.body).slice(0, 600)}`);
+  }
+  const dossierArtifact = (dossierData.artifact ?? {}) as Record<string, unknown>;
+  const dossierVersion = (dossierData.artifact_version ?? {}) as Record<string, unknown>;
+  const dossierContent = (dossierData.content ?? {}) as Record<string, unknown>;
+  const dossierCriteria = Array.isArray(dossierContent.criteria)
+    ? (dossierContent.criteria as Array<Record<string, unknown>>)
+    : [];
+  console.error(
+    `dossier artifact=${dossierArtifact.id} version=${dossierVersion.id} supported=${dossierCriteria.filter((c) => c.state === "supported").length}/${dossierCriteria.length}`,
+  );
+  const dossierRead = await get(baseUrl, `/api/v1/goals/${goalId}/dossier`);
+  const dossierReadData = (dossierRead.body.data ?? dossierRead.body) as Record<string, unknown>;
+  const dossierReadVersion = (dossierReadData.artifact_version ?? {}) as Record<string, unknown>;
+
+  // 6. Read the public projection and report the measured state.
   const view = await get(baseUrl, `/api/v1/goals/${goalId}/space-view`);
   const viewData = (view.body.data ?? view.body) as Record<string, unknown>;
   const metrics = (viewData.metrics ?? {}) as Record<string, Record<string, unknown>>;
@@ -235,6 +259,14 @@ async function main(): Promise<void> {
         },
         acceptance: {
           decision: acceptanceDecisionValue,
+        },
+        dossier: {
+          artifact_id: (dossierArtifact.id as string | undefined) ?? null,
+          artifact_version_id: (dossierVersion.id as string | undefined) ?? null,
+          criteria_supported: dossierCriteria.filter((c) => c.state === "supported").length,
+          criteria_total: dossierCriteria.length,
+          read_status: dossierRead.status,
+          read_same_version: (dossierReadVersion.id as string | undefined) === (dossierVersion.id as string | undefined),
         },
         space_view: {
           tasks: Array.isArray(topology.tasks) ? topology.tasks.length : 0,

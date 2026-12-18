@@ -17,6 +17,10 @@ export default async function GoalPage({
 
   return (
     <div>
+      <p className="small">
+        <Link href={`/goals/${goalId}/dossier`}>Decision dossier →</Link>
+      </p>
+
       <div className="card">
         <h3>Objective</h3>
         <p>{goal.objective}</p>
