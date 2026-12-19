@@ -18,6 +18,8 @@ export interface DiagnosisBannerProps {
   children: ReactNode;
   meta: string;
   action?: string | null;
+  /** `loud` is the BLOCKED case: the single loudest element on the page. */
+  loud?: boolean;
 }
 
 export function DiagnosisBanner({
@@ -27,9 +29,17 @@ export function DiagnosisBanner({
   children,
   meta,
   action,
+  loud = false,
 }: DiagnosisBannerProps) {
+  const className = [
+    "diagnosis",
+    tone === "waiting" ? "" : ` ${tone}`,
+    loud ? " loud" : "",
+  ]
+    .join("")
+    .trim();
   return (
-    <div className={`diagnosis${tone === "waiting" ? "" : ` ${tone}`}`} role="status">
+    <div className={className} role="status">
       <span className="d-glyph" aria-hidden="true">
         {glyph}
       </span>

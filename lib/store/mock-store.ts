@@ -28,6 +28,7 @@ import type {
   MetricView,
   SourceSpaceRecord,
   SpaceCoordStore,
+  SpaceViewExecutionSummary,
   SpaceViewProjection,
   TaskRecord,
 } from "./types";
@@ -53,6 +54,53 @@ import { storageBackendFromKey } from "../storage/keys";
  * There is no live counterpart constant yet: the live demo seed (scripts/) owns its own ids.
  */
 const MOCK_AGENT_PRINCIPAL_ID = "00000000-0000-4000-8000-000000000003";
+
+/**
+ * Labelled simulated agent activity for the public Space View feed. Mock mode never calls
+ * Fireworks: every row carries simulated: true and the fixed ids/timestamps below, so the
+ * UI can show the shape of the feed without ever implying a real execution happened.
+ * Ordered most recent first (same ordering rule as the live store).
+ */
+const MOCK_EXECUTION_SUMMARIES: readonly SpaceViewExecutionSummary[] = [
+  {
+    id: "sim-exec-2",
+    task_id: "sim-task-1",
+    task_title: "Simulated due diligence (mock)",
+    provider: "fireworks",
+    requested_model: "auto",
+    model: "deepseek-v4p1-flash-1214-ultrafast",
+    status: "completed",
+    execution_mode: "inline",
+    cost_usd: 0.0039,
+    duration_ms: 2200,
+    artifact_version_id: null,
+    evidence_count: 3,
+    verification_result: "passed",
+    simulated: true,
+    created_at: "2026-12-18T00:56:00.000Z",
+  },
+  {
+    id: "sim-exec-1",
+    task_id: "sim-task-1",
+    task_title: "Simulated due diligence (mock)",
+    provider: "fireworks",
+    requested_model: "auto",
+    model: "glm-5p3",
+    status: "completed",
+    execution_mode: "inline",
+    cost_usd: 0.0065,
+    duration_ms: 6369,
+    artifact_version_id: null,
+    evidence_count: 4,
+    verification_result: "failed",
+    simulated: true,
+    created_at: "2026-12-18T00:54:00.000Z",
+  },
+];
+
+/** Mock-mode reason shown by the UI: the public demo action needs live Fireworks. */
+const MOCK_DEMO_RUN_NOTE =
+  "Mock mode: no live Fireworks calls; run the live deployment for the real thing.";
 
 interface MockPrincipal {
   id: string;
@@ -1523,7 +1571,41 @@ function createMockStore(): SpaceCoordStore {
           evidence_completeness: noDataMetric(NO_DATA_DEFINITIONS.evidence_completeness),
         },
         event_cursor: lastEvent ? lastEvent.event_seq : null,
+        agent_activity: {
+          executions: MOCK_EXECUTION_SUMMARIES.map((row) => ({ ...row })),
+          total_cost_usd: 0.0104,
+          served_models: ["glm-5p3", "deepseek-v4p1-flash-1214-ultrafast"],
+          demo_run_available: false,
+          demo_run_note: MOCK_DEMO_RUN_NOTE,
+        },
       };
+    },
+
+    async listGoalExecutionSummaries(
+      goalId: string,
+      limit = 20,
+    ): Promise<SpaceViewExecutionSummary[]> {
+      const state = getState();
+      if (!state.goals.has(goalId)) {
+        throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+          goal_id: goalId,
+        });
+      }
+      const safeLimit = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), 100) : 20;
+      return MOCK_EXECUTION_SUMMARIES.slice(0, safeLimit).map((row) => ({ ...row }));
+    },
+
+    async getDemoRunTask(goalId: string): Promise<TaskRecord | null> {
+      // The public demo action never runs in mock mode (the handler answers 501
+      // MOCK_UNSUPPORTED), so no demo task is ever staged in the mock store.
+      void goalId;
+      return null;
+    },
+
+    async countRecentDemoRuns(goalId: string, hours: number): Promise<number> {
+      void goalId;
+      void hours;
+      return 0;
     },
 
     async createDocument(

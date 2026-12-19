@@ -18,6 +18,8 @@ export default async function GoalPage({
   return (
     <div>
       <p className="small">
+        <Link href={`/view/${goalId}`}>Public read-only Space View →</Link>
+        {" · "}
         <Link href={`/goals/${goalId}/dossier`}>Decision dossier →</Link>
       </p>
 

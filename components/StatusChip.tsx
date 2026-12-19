@@ -22,16 +22,24 @@ export function StatusChip({
   tone,
   children,
   title,
+  pulse = false,
 }: {
   tone: StatusTone;
   children: ReactNode;
   title?: string;
+  /** True for a state happening right now (e.g. an execution `running`):
+   *  the glyph becomes a pulsing dot. Legend: "pulsing dot = running now". */
+  pulse?: boolean;
 }) {
   return (
-    <span className={`chip ${tone}`} title={title}>
-      <span className="glyph" aria-hidden="true">
-        {STATUS_GLYPHS[tone]}
-      </span>
+    <span className={`chip ${tone}${pulse ? " pulse" : ""}`} title={title}>
+      {pulse ? (
+        <span className="glyph pulse-dot" aria-hidden="true" />
+      ) : (
+        <span className="glyph" aria-hidden="true">
+          {STATUS_GLYPHS[tone]}
+        </span>
+      )}
       {children}
     </span>
   );

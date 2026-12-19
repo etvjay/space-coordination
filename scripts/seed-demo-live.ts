@@ -23,7 +23,7 @@ import { closePgDbPools, getPgDbClientFromEnv } from "../lib/db/client";
 import { ingestDocument } from "../lib/ingest/pipeline";
 import { buildDocumentStorageKey } from "../lib/storage/keys";
 import { createSupabaseStorage } from "../lib/storage";
-import { asExecutionStore, type CommandContext } from "../lib/store/types";
+import { asExecutionStore, DEMO_RUN_TASK_TITLE, type CommandContext } from "../lib/store/types";
 
 const ORG_ID = "10000000-0000-4000-8000-000000000001";
 const OWNER_ID = "10000000-0000-4000-8000-000000000011";
@@ -329,6 +329,37 @@ async function main(): Promise<void> {
     );
   }
 
+  // 4f-bis. Public demo task: the marker task (title = DEMO_RUN_TASK_TITLE) the public
+  //        demo-run command executes. Idempotent: created only when no task with that title
+  //        exists in the goal; then advanced draft → ready through the real task state
+  //        machine (same mandate as the agent task; empty acceptance_criteria so the
+  //        execution uses the goal rubric).
+  const existingDemoTask = await liveStore.getDemoRunTask(goalId);
+  const demoTask =
+    existingDemoTask ??
+    (
+      await liveStore.createTask(
+        goalId,
+        due.id,
+        {
+          title: DEMO_RUN_TASK_TITLE,
+          description:
+            "Public demo action: a real Fireworks Nexus Auto execution with deterministic verification; never auto-accepted.",
+          mandate_id: mandate.id,
+          acceptance_criteria: [],
+          priority: "normal",
+        },
+        ctx("seed-live:task:demo-run:v1"),
+      )
+    ).data;
+  if (demoTask.status === "draft") {
+    await liveStore.transitionTask(
+      demoTask.id,
+      { status: "ready" },
+      ctx("seed-live:task:demo-run:ready:v1"),
+    );
+  }
+
   // 4g. Owner membership for the demo owner: the capability source for Supabase Auth
   //     sessions (role owner → wildcard). Idempotent: inserted only when absent.
   await db.query(
@@ -405,6 +436,7 @@ async function main(): Promise<void> {
         mandate: { id: mandate.id, subject: AGENT_ID, space: due.id },
         tasks: summaryTasks,
         agent_task: extractTask.id,
+        demo_task: demoTask.id,
         blocked_task: dossierTask.id,
         blocked_by_dependency: dossierDependency.id,
         documents: docs,

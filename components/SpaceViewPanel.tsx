@@ -3,31 +3,44 @@
 import Link from "next/link";
 import { useCallback, useEffect, useMemo, useState } from "react";
 import type { ReactNode } from "react";
+import { AgentActivity } from "@/components/AgentActivity";
 import { DiagnosisBanner } from "@/components/DiagnosisBanner";
+import { IdChip } from "@/components/IdChip";
 import { MetricCard, finiteOrDash } from "@/components/MetricCard";
 import type { MetricCardProps, MetricValueKind } from "@/components/MetricCard";
 import { MonoBadge } from "@/components/MonoBadge";
 import { StatusChip } from "@/components/StatusChip";
 import type { StatusTone } from "@/components/StatusChip";
+import { TopologyDiagram } from "@/components/TopologyDiagram";
+import type { TopologyData } from "@/components/TopologyDiagram";
 import type {
   CoordinationRequestRecord,
   MetricView,
   SourceSpaceRecord,
+  SpaceViewAgentActivity,
   SpaceViewProjection,
 } from "@/lib/store/types";
 
 /**
- * Space View (SC-15…SC-19, doc 18 §2.3) — the inspectable projection of the
- * durable event ledger.
+ * Space View — the inspectable projection of the durable event ledger.
  *
  * Data flow is unchanged: the server renders the first projection, then this
  * panel polls the existing `GET /api/v1/goals/[goalId]/space-view` route every
  * 2 seconds (no SSE, no new endpoints). Every visual state is derived from that
  * projection — nothing is hardcoded and no number is invented.
  *
- * mode "guest" renders the public read-only surface (doc 18 §7): the full
- * inspectable view first, sign-in action-gates only where an accountable
- * principal would be recorded (acknowledge / respond / upload / accept).
+ * Redesign (guest surface first):
+ *   - the BLOCKED diagnosis is the loudest element on the page (red, `loud`);
+ *     "public read-only" is a small quiet chip on the page, not a banner here.
+ *   - names before UUIDs: titles everywhere; ids render as truncated
+ *     monospace chips (IdChip: full id on title, click to copy).
+ *   - the Topology tab renders a real graph: SVG edges + legend.
+ *   - the Agent activity section shows the live Fireworks Nexus Auto feed and
+ *     (live mode) the public "Run the agent now" demo action.
+ *
+ * mode "guest" renders the public read-only surface: the full inspectable view
+ * first, sign-in action-gates only where an accountable principal would be
+ * recorded (acknowledge / respond / upload / accept).
  */
 
 export type SpaceViewTab = "topology" | "trace" | "health";
@@ -76,7 +89,8 @@ function earliestClock(records: readonly CoordinationRequestRecord[]): string | 
 }
 
 /* ------------------------------------------------------------------------- *
- * Status semantics (doc 18 §1.3) — lifecycle "active" is never shown as healthy.
+ * Status semantics — lifecycle "active" is never shown as healthy. One
+ * vocabulary, one StatusChip.
  * ------------------------------------------------------------------------- */
 
 const LIFECYCLE_TONE: Record<SourceSpaceRecord["lifecycle_status"], StatusTone> = {
@@ -120,9 +134,10 @@ function isUnresolved(request: CoordinationRequestRecord): boolean {
 }
 
 /* ------------------------------------------------------------------------- *
- * Task narrowing. The projection types `topology.tasks` as `unknown[]` (both
- * stores leave it empty until the execution slice lands), so a record only
- * counts when it carries a status string.
+ * Task + dependency narrowing. The projection types `topology.tasks` and
+ * `topology.dependencies` as `unknown[]`; a record only counts when it
+ * carries the expected fields. Titles are picked wherever present — names
+ * before UUIDs.
  * ------------------------------------------------------------------------- */
 
 const TASK_BLOCKED = new Set(["blocked"]);
@@ -134,6 +149,16 @@ interface TaskSummary {
   spaceId: string | null;
   status: string;
   key: string | null;
+  title: string;
+}
+
+interface DependencySummary {
+  id: string;
+  dependentTaskId: string;
+  prerequisiteType: string;
+  prerequisiteId: string;
+  state: string;
+  kind: string;
 }
 
 function pickString(record: Record<string, unknown>, keys: readonly string[]): string | null {
@@ -151,19 +176,57 @@ function readTasks(raw: readonly unknown[]): TaskSummary[] {
     const record = item as Record<string, unknown>;
     const status = pickString(record, ["status", "task_status", "state"]);
     if (!status) continue;
+    const key = pickString(record, ["key", "task_key", "display_id"]);
+    const id = pickString(record, ["id", "task_id"]) ?? "task";
     tasks.push({
-      id: pickString(record, ["id", "task_id"]) ?? "task",
+      id,
       spaceId: pickString(record, ["source_space_id", "space_id"]) ?? null,
       status,
-      key: pickString(record, ["key", "task_key", "display_id"]),
+      key,
+      title: pickString(record, ["title", "name"]) ?? key ?? id,
     });
   }
   return tasks;
 }
 
+function readDependencies(raw: readonly unknown[]): DependencySummary[] {
+  const dependencies: DependencySummary[] = [];
+  for (const item of raw) {
+    if (typeof item !== "object" || item === null) continue;
+    const record = item as Record<string, unknown>;
+    const id = pickString(record, ["id"]);
+    const dependentTaskId = pickString(record, ["dependent_task_id"]);
+    const prerequisiteType = pickString(record, ["prerequisite_type"]);
+    const prerequisiteId = pickString(record, ["prerequisite_id"]);
+    const state = pickString(record, ["state"]);
+    if (!id || !dependentTaskId || !prerequisiteType || !prerequisiteId || !state) continue;
+    dependencies.push({
+      id,
+      dependentTaskId,
+      prerequisiteType,
+      prerequisiteId,
+      state,
+      kind: pickString(record, ["dependency_kind"]) ?? "required",
+    });
+  }
+  return dependencies;
+}
+
+/**
+ * The frozen contract types agent_activity as always present; the runtime
+ * check keeps an older projection honest: an absent field renders the empty
+ * state and no run button — never fabricated data.
+ */
+function readAgentActivity(projection: SpaceViewProjection): SpaceViewAgentActivity | null {
+  const raw: unknown = (projection as { agent_activity?: unknown }).agent_activity;
+  if (typeof raw !== "object" || raw === null) return null;
+  if (!Array.isArray((raw as { executions?: unknown }).executions)) return null;
+  return raw as SpaceViewAgentActivity;
+}
+
 /* ------------------------------------------------------------------------- *
- * Metric cards (doc 18 §5): every card carries value+denominator, n=, the
- * frozen definition and as-of freshness. The zero-sample and withheld-aggregate
+ * Metric cards: every card carries value+denominator, n=, the frozen
+ * definition and as-of freshness. The zero-sample and withheld-aggregate
  * rules live in MetricCard itself.
  * ------------------------------------------------------------------------- */
 
@@ -252,11 +315,12 @@ function buildMetricCardProps(
 }
 
 /* ------------------------------------------------------------------------- *
- * Topology nodes
+ * Topology data mapping (names first) for the diagram + list fallback
  * ------------------------------------------------------------------------- */
 
 interface SpaceNode {
   space: SourceSpaceRecord;
+  tasks: TaskSummary[];
   blocked: number;
   active: number;
   done: number;
@@ -274,6 +338,7 @@ function buildSpaceNodes(
     const spaceTasks = tasks.filter((task) => task.spaceId === space.id);
     return {
       space,
+      tasks: spaceTasks,
       blocked: spaceTasks.filter((task) => TASK_BLOCKED.has(task.status)).length,
       active: spaceTasks.filter((task) => TASK_ACTIVE.has(task.status)).length,
       done: spaceTasks.filter((task) => TASK_DONE.has(task.status)).length,
@@ -288,104 +353,87 @@ function buildSpaceNodes(
   });
 }
 
-function GoalNode({ projection }: { projection: SpaceViewProjection }) {
-  const status = projection.goal.status;
-  const tone: StatusTone = status === "completed" ? "ok" : status === "draft" ? "neutral" : "active";
-  const frozen = status !== "draft";
-  return (
-    <div className="tnode goal-node">
-      <div className="tn-inner">
-        <div className="tn-name">
-          {projection.goal.title} <span className="mono">{projection.goal.id}</span>
-        </div>
-        <div className="tn-meta">
-          Goal Space · <StatusChip tone={tone}>{status}</StatusChip>
-        </div>
-        <div className="tn-chips">
-          <MonoBadge
-            title={
-              frozen
-                ? "criteria revision is frozen once the goal is activated"
-                : "criteria revision while the goal is still a draft"
-            }
-          >
-            rubric {projection.goal.criteria_revision} · {frozen ? "IMMUTABLE" : "draft"}
-          </MonoBadge>
-        </div>
-      </div>
-    </div>
-  );
-}
-
-function SpaceNodeCard({ node }: { node: SpaceNode }) {
-  const { space, blocked, active, done, total, incoming, outgoing } = node;
-  const className = `tnode${blocked > 0 ? " blocked" : incoming.length > 0 ? " waiting" : ""}`;
-  const idle = total === 0 && incoming.length === 0 && outgoing.length === 0;
-  return (
-    <div className={className}>
-      <div className="tn-inner">
-        <div className="tn-name">{space.name}</div>
-        <div className="tn-meta">
-          <span className="mono">{space.id}</span>
-        </div>
-        <div className="tn-chips">
-          <StatusChip tone={LIFECYCLE_TONE[space.lifecycle_status]}>
-            lifecycle {space.lifecycle_status}
-          </StatusChip>
-          {blocked > 0 ? <StatusChip tone="failed">{blocked} blocked</StatusChip> : null}
-          {active > 0 ? <StatusChip tone="active">{active} active</StatusChip> : null}
-          {done > 0 ? <StatusChip tone="ok">{done} done</StatusChip> : null}
-          {incoming.length > 0 ? (
-            <StatusChip tone="waiting">
-              {incoming.length} incoming request{incoming.length === 1 ? "" : "s"}
-            </StatusChip>
-          ) : null}
-          {outgoing.length > 0 ? (
-            <StatusChip tone="active">
-              {outgoing.length} outgoing request{outgoing.length === 1 ? "" : "s"}
-            </StatusChip>
-          ) : null}
-          {idle ? <StatusChip tone="neutral">no tasks yet</StatusChip> : null}
-        </div>
-        <div className="tn-meta">{space.responsibility_statement}</div>
-      </div>
-    </div>
-  );
+function buildTopologyData(
+  projection: SpaceViewProjection,
+  nodes: readonly SpaceNode[],
+  dependencies: readonly DependencySummary[],
+): TopologyData {
+  return {
+    goal: {
+      id: projection.goal.id,
+      title: projection.goal.title,
+      status: projection.goal.status,
+      criteriaRevision: projection.goal.criteria_revision,
+    },
+    spaces: nodes.map((node) => ({
+      id: node.space.id,
+      name: node.space.name,
+      lifecycle: node.space.lifecycle_status,
+      tasks: node.tasks.map((task) => ({
+        id: task.id,
+        title: task.title,
+        status: task.status,
+      })),
+    })),
+    requests: projection.coordination.requests.map((request) => ({
+      id: request.id,
+      title: request.title,
+      type: request.request_type,
+      state: request.state,
+      requesterSpaceId: request.requester_space_id,
+      targetSpaceId: request.target_space_id,
+    })),
+    dependencies: dependencies.map((dependency) => ({
+      id: dependency.id,
+      dependentTaskId: dependency.dependentTaskId,
+      prerequisiteType: dependency.prerequisiteType,
+      prerequisiteId: dependency.prerequisiteId,
+      state: dependency.state,
+      kind: dependency.kind,
+    })),
+  };
 }
 
 function TopoList({
   projection,
   nodes,
+  spaceName,
 }: {
   projection: SpaceViewProjection;
   nodes: readonly SpaceNode[];
+  spaceName: (id: string) => string;
 }) {
   return (
     <div className="topo-list">
       <div className="small muted">
-        List representation of the same topology — the card row is never the only access path (doc
-        10 §6).
+        List representation of the same topology — the diagram is never the only access path.
       </div>
       <div className="tl-row">
-        <b>Goal Space</b> — {projection.goal.title}{" "}
-        <span className="mono">{projection.goal.id}</span> · {projection.goal.status} · rubric{" "}
+        <b>Goal Space</b> — {projection.goal.title} · {projection.goal.status} · rubric{" "}
         <span className="mono">{projection.goal.criteria_revision}</span>
       </div>
-      {nodes.map(({ space, blocked, incoming, outgoing, total }) => (
+      {nodes.map(({ space, tasks, blocked, incoming, outgoing }) => (
         <div className="tl-row" key={space.id}>
-          <b>{space.name}</b> <span className="mono">{space.id}</span> · lifecycle{" "}
-          {space.lifecycle_status} · {total === 0 ? "no tasks yet" : `${total} tasks`}
+          <b>{space.name}</b> · lifecycle {space.lifecycle_status} ·{" "}
+          {tasks.length === 0 ? "no tasks yet" : `${tasks.length} task${tasks.length === 1 ? "" : "s"}`}
           {blocked > 0 ? ` · ${blocked} blocked` : ""}
+          <ul className="tl-tasks">
+            {tasks.map((task) => (
+              <li key={task.id}>
+                {task.title} — {task.status}
+              </li>
+            ))}
+          </ul>
           {incoming.length > 0 ? (
             <div className="small">
-              ↳ incoming request <span className="mono">{incoming[0]?.id ?? "—"}</span> ·{" "}
-              {incoming[0]?.state ?? "—"}
+              ↳ incoming request “{incoming[0]?.title ?? "—"}” · {incoming[0]?.state ?? "—"} (from{" "}
+              {spaceName(incoming[0]?.requester_space_id ?? "")})
             </div>
           ) : null}
           {outgoing.length > 0 ? (
             <div className="small">
-              ↳ outgoing request <span className="mono">{outgoing[0]?.id ?? "—"}</span> ·{" "}
-              {outgoing[0]?.state ?? "—"}
+              ↳ outgoing request “{outgoing[0]?.title ?? "—"}” · {outgoing[0]?.state ?? "—"} (to{" "}
+              {spaceName(outgoing[0]?.target_space_id ?? "")})
             </div>
           ) : null}
         </div>
@@ -395,8 +443,9 @@ function TopoList({
 }
 
 /* ------------------------------------------------------------------------- *
- * Diagnosis (SC-15, doc 05 §6): rule-based, names the cause and the affected
- * objects, and never fabricates an ETA.
+ * Diagnosis: rule-based, names the cause and the affected objects by NAME,
+ * and never invents an estimate ("no estimate given", never a fabricated
+ * ETA — diagnosis banner rules, design doc 05 §6).
  * ------------------------------------------------------------------------- */
 
 function buildDiagnosis(
@@ -415,27 +464,23 @@ function buildDiagnosis(
   const firstBlocked = blocked[0];
   if (firstBlocked) {
     const since = earliestClock(open.length > 0 ? open : unresolved);
-    const meta = [
-      since ? `blocked since ${since}` : null,
-      cursorLabel,
-      "no ETA fabricated (doc 05 §6)",
-    ]
+    const meta = [since ? `blocked since ${since}` : null, cursorLabel, "no estimate given"]
       .filter(Boolean)
       .join(" · ");
     return (
       <DiagnosisBanner
-        tone="waiting"
-        glyph="◆"
-        severity="BLOCKED — coordination failure detected"
+        tone="failed"
+        glyph="■"
+        loud
+        severity="BLOCKED — waiting on another space"
         meta={meta}
-        action="Recommended: ask the owning space to provide the missing input or record an explicit evidence gap."
+        action="Recommended: ask the owning space to supply the missing input, or record an explicit evidence gap."
       >
         <b>
           {blocked.length} required task{blocked.length === 1 ? " is" : "s are"} blocked
         </b>{" "}
-        by an unresolved dependency:{" "}
-        {blocked.map((task) => task.key ?? task.id).join(", ")}. An acknowledgement does not satisfy
-        the dependency — the block clears only when the required input is supplied.
+        by an unresolved dependency: {blocked.map((task) => task.title).join(", ")}. An
+        acknowledgement does not clear a block — the required input does.
       </DiagnosisBanner>
     );
   }
@@ -454,8 +499,8 @@ function buildDiagnosis(
         <b>
           {open.length} coordination request{open.length === 1 ? " is" : "s are"} still open
         </b>{" "}
-        — {open.map((request) => request.id).join(", ")}. Viewing this page is not acknowledgement;
-        the state only advances on a recorded command.
+        — {open.map((request) => `“${request.title}”`).join(", ")}. Viewing this page is not
+        acknowledgement; the state advances only on a recorded command.
       </DiagnosisBanner>
     );
   }
@@ -475,7 +520,8 @@ function buildDiagnosis(
           {inFlight.length} request{inFlight.length === 1 ? " is" : "s are"} acknowledged but not
           resolved
         </b>{" "}
-        — {inFlight.map((request) => request.id).join(", ")}. Acknowledgement is not resolution.
+        — {inFlight.map((request) => `“${request.title}”`).join(", ")}. Acknowledgement is not
+        resolution.
       </DiagnosisBanner>
     );
   }
@@ -488,12 +534,12 @@ function buildDiagnosis(
         glyph="◆"
         severity="WAITING — unresolved coordination"
         meta={cursorLabel}
-        action="Recommended: review the request state on this page; the projection is authoritative."
+        action="Recommended: review the request state on this page."
       >
         <b>
           {unresolved.length} request{unresolved.length === 1 ? " is" : "s are"} unresolved
         </b>{" "}
-        — {unresolved.map((request) => `${request.id} (${request.state})`).join(", ")}.
+        — {unresolved.map((request) => `“${request.title}” (${request.state})`).join(", ")}.
       </DiagnosisBanner>
     );
   }
@@ -507,8 +553,8 @@ function buildDiagnosis(
         meta={`as of ${formatClock(projection.generated_at) ?? "—"} · ${cursorLabel}`}
         action="Next: check the evidence-completeness metric, then a human acceptance decision."
       >
-        <b>No required task is blocked and no coordination request is unresolved.</b> Every
-        request on this Goal Space has reached a terminal state.
+        <b>No required task is blocked and no coordination request is unresolved.</b> Every request
+        on this Goal Space has reached a terminal state.
       </DiagnosisBanner>
     );
   }
@@ -517,7 +563,7 @@ function buildDiagnosis(
 }
 
 /* ------------------------------------------------------------------------- *
- * Guest-first identity (SC-65…SC-67, doc 18 §7)
+ * Guest-first identity: sign-in gates only where an action records WHO.
  * ------------------------------------------------------------------------- */
 
 function SignInGate({
@@ -605,38 +651,50 @@ export function SpaceViewPanel({
   }, [paused, refresh]);
 
   const tasks = useMemo(() => readTasks(projection.topology.tasks), [projection.topology.tasks]);
+  const dependencies = useMemo(
+    () => readDependencies(projection.topology.dependencies),
+    [projection.topology.dependencies],
+  );
   const spaces = projection.topology.source_spaces;
   const requests = projection.coordination.requests;
   const nodes = useMemo(() => buildSpaceNodes(spaces, tasks, requests), [spaces, tasks, requests]);
   const diagnosis = useMemo(() => buildDiagnosis(projection, tasks), [projection, tasks]);
+  const agentActivity = useMemo(() => readAgentActivity(projection), [projection]);
+  const topoData = useMemo(
+    () => buildTopologyData(projection, nodes, dependencies),
+    [projection, nodes, dependencies],
+  );
+
+  const spaceName = useCallback(
+    (id: string): string => spaces.find((space) => space.id === id)?.name ?? id,
+    [spaces],
+  );
 
   const openRequests = requests.filter((request) => request.state === "open");
   const unresolvedRequests = requests.filter(isUnresolved);
   const resolvedRequests = requests.filter((request) => request.state === "resolved");
   const blockedTasks = tasks.filter((task) => TASK_BLOCKED.has(task.status));
   const guest = mode === "guest";
+  const simulated = projection.simulated || projection.backend === "mock";
 
   return (
     <div>
-      {projection.simulated && !guest ? (
+      {simulated && !guest ? (
         <p className="panel-note" data-testid="mock-notice">
           {projection.note}
         </p>
       ) : null}
 
-      {guest ? (
-        <div className="guest-banner" data-testid="guest-notice">
-          PUBLIC, READ-ONLY — value before identity: topology, coordination and metrics are fully
-          inspectable without an account. Sign in only to act (doc 18 §7).
-        </div>
-      ) : null}
-
       {diagnosis}
 
-      <div className="small muted">
-        Backend: <span className="badge">{projection.backend}</span> Event cursor:{" "}
-        <MonoBadge variant="cursor">{projection.event_cursor ?? "none"}</MonoBadge> Last refreshed:{" "}
-        <span className="mono">{formatClock(lastRefreshed) ?? "initial server render"}</span>{" "}
+      <AgentActivity goalId={goalId} activity={agentActivity} simulated={simulated} />
+
+      <div className="panel-meta small muted" data-testid="panel-meta">
+        <span className="badge">{projection.backend}</span>
+        <span>
+          cursor <MonoBadge variant="cursor">{projection.event_cursor ?? "none"}</MonoBadge>
+        </span>
+        <span>refreshed {formatClock(lastRefreshed) ?? "on load"}</span>
         <button type="button" className="btn quiet small" onClick={() => setPaused((v) => !v)}>
           {paused ? "Resume polling" : "Pause polling"}
         </button>
@@ -679,42 +737,25 @@ export function SpaceViewPanel({
         <>
           {spaces.length === 0 ? (
             <>
-              <div className="topo-wrap">
-                <div className="topo-goal">
-                  <GoalNode projection={projection} />
+              <div className="empty">
+                <div className="e-glyph" aria-hidden="true">
+                  ◇
                 </div>
-              </div>
-              <div className="panel">
-                <div className="empty">
-                  <div className="e-glyph" aria-hidden="true">
-                    ◇
-                  </div>
-                  <h3>No Source Spaces yet</h3>
-                  <p>
-                    Source Spaces are bounded, mandated workstreams created by the goal owner once
-                    the Goal Space exists. Each carries a responsibility statement, members and an
-                    explicit mandate; this surface fills in from the projection as they are
-                    provisioned.
-                  </p>
-                  <Link className="btn primary small" href={`/goals/${goalId}`}>
-                    Back to the Goal Space
-                  </Link>
-                </div>
+                <h3>No Source Spaces yet</h3>
+                <p>
+                  Source Spaces are bounded, mandated workstreams created by the goal owner. Each
+                  carries a responsibility statement, members and an explicit mandate; this diagram
+                  fills in from the projection as they are provisioned.
+                </p>
+                <Link className="btn primary small" href={`/goals/${goalId}`}>
+                  Back to the Goal Space
+                </Link>
               </div>
             </>
           ) : (
             <>
-              <div className="topo-wrap">
-                <div className="topo-goal">
-                  <GoalNode projection={projection} />
-                </div>
-                <div className="topo-row">
-                  {nodes.map((node) => (
-                    <SpaceNodeCard key={node.space.id} node={node} />
-                  ))}
-                </div>
-              </div>
-              <TopoList projection={projection} nodes={nodes} />
+              <TopologyDiagram data={topoData} />
+              <TopoList projection={projection} nodes={nodes} spaceName={spaceName} />
             </>
           )}
 
@@ -722,7 +763,7 @@ export function SpaceViewPanel({
             <div className="panel-head">
               <h2>Coordination requests</h2>
               <span className="ph-sub">
-                {requests.length} recorded · request state is authoritative from the projection
+                {requests.length} recorded · arrow direction: requester → target
               </span>
             </div>
             <div className="panel-body">
@@ -749,14 +790,14 @@ export function SpaceViewPanel({
                     request={request}
                     goalId={goalId}
                     guest={guest}
+                    spaceName={spaceName}
                     onSignIn={setSignInAction}
                   />
                 ))
               )}
             </div>
             <div className="panel-note">
-              criteria are evaluation criteria, not automatic certifications · no ETA is fabricated
-              (doc 05 §6)
+              acknowledgement is not resolution · no estimate is given for open items
             </div>
           </section>
 
@@ -764,7 +805,7 @@ export function SpaceViewPanel({
             <section className="panel">
               <div className="panel-head">
                 <h2>Actions</h2>
-                <span className="ph-sub">guests get sign-in gates, never dead buttons (SC-67)</span>
+                <span className="ph-sub">guests get sign-in gates, never dead buttons</span>
               </div>
               <div className="panel-body">
                 <div className="btn-row">
@@ -776,9 +817,7 @@ export function SpaceViewPanel({
                   the only reason identity is needed here.
                 </p>
               </div>
-              <div className="panel-note">
-                everything else on this page is readable without an account
-              </div>
+              <div className="panel-note">everything else on this page is readable without an account</div>
             </section>
           ) : (
             <p className="small muted">
@@ -804,8 +843,8 @@ export function SpaceViewPanel({
                 <h3>No traces yet</h3>
                 <p>
                   A trace is the causal chain of one request: created → acknowledged → responded →
-                  resolved, with the events, actors and elapsed times between them. A trace id
-                  appears here as soon as a Source Space raises a request.
+                  resolved, with the events, actors and elapsed times between them. A trace appears
+                  here as soon as a Source Space raises a request.
                 </p>
               </div>
             ) : (
@@ -813,9 +852,10 @@ export function SpaceViewPanel({
                 <table>
                   <thead>
                     <tr>
-                      <th>Trace</th>
                       <th>Request</th>
+                      <th>Route</th>
                       <th>State</th>
+                      <th>Trace</th>
                       <th>Ledger</th>
                     </tr>
                   </thead>
@@ -823,17 +863,21 @@ export function SpaceViewPanel({
                     {requests.map((request) => (
                       <tr key={request.id}>
                         <td>
-                          <span className="mono">{request.trace_id}</span>
-                        </td>
-                        <td>
                           {request.title}
                           <br />
-                          <span className="mono">{request.id}</span>
+                          <IdChip id={request.id} label="request id" />
+                        </td>
+                        <td className="small">
+                          {spaceName(request.requester_space_id)} →{" "}
+                          {spaceName(request.target_space_id)}
                         </td>
                         <td>
                           <StatusChip tone={REQUEST_STATE_TONE[request.state]}>
                             {REQUEST_STATE_LABEL[request.state]}
                           </StatusChip>
+                        </td>
+                        <td>
+                          <IdChip id={request.trace_id} label="trace id" />
                         </td>
                         <td>
                           <Link href={`/goals/${goalId}/events`}>open the event ledger</Link>
@@ -861,7 +905,7 @@ export function SpaceViewPanel({
           </div>
           <section className="panel">
             <div className="panel-head">
-              <h2>Health signals — exact definitions with caveats (doc 05 §5C)</h2>
+              <h2>Health signals — exact definitions with caveats</h2>
             </div>
             <div className="panel-body">
               <div className="tbl-wrap">
@@ -888,9 +932,7 @@ export function SpaceViewPanel({
                       </td>
                       <td className="small muted">
                         recomputed from dependency state
-                        {tasks.length === 0
-                          ? " · tasks are not exposed in this projection yet"
-                          : ""}
+                        {tasks.length === 0 ? " · no tasks in this projection yet" : ""}
                       </td>
                     </tr>
                     <tr>
@@ -910,9 +952,8 @@ export function SpaceViewPanel({
               </div>
             </div>
             <div className="panel-note">
-              no aggregate health or productivity score in the MVP — by frozen decision
-              (product-definitions §6, doc 05 §5C) · verification outcomes and artifact rework
-              arrive with the contributions projection
+              no aggregate health or productivity score in the MVP — by frozen decision ·
+              verification outcomes arrive with the contributions projection
             </div>
           </section>
         </>
@@ -926,18 +967,20 @@ export function SpaceViewPanel({
 }
 
 /* ------------------------------------------------------------------------- *
- * Request card (SC-30 subset: identity, state, route, trace link, gates)
+ * Request card: title first, named route, quiet ids, gates for guests
  * ------------------------------------------------------------------------- */
 
 function RequestCard({
   request,
   goalId,
   guest,
+  spaceName,
   onSignIn,
 }: {
   request: CoordinationRequestRecord;
   goalId: string;
   guest: boolean;
+  spaceName: (id: string) => string;
   onSignIn: (action: string) => void;
 }) {
   const tone = REQUEST_STATE_TONE[request.state];
@@ -950,19 +993,20 @@ function RequestCard({
         <MonoBadge title="request type">{request.request_type}</MonoBadge>
       </div>
       <div className="req-route">
-        <span className="mono">{request.requester_space_id}</span> →{" "}
-        <span className="mono">{request.target_space_id}</span> · request{" "}
-        <span className="mono">{request.id}</span>
+        <span className="req-route-names">
+          {spaceName(request.requester_space_id)} → {spaceName(request.target_space_id)}
+        </span>
+        <span className="req-route-ids">
+          <IdChip id={request.requester_space_id} label="requester space id" />
+          <IdChip id={request.target_space_id} label="target space id" />
+        </span>
       </div>
       <div className="req-meta">
         <span>opened {formatClock(request.created_at) ?? "—"}</span>
         <span>updated {formatClock(request.updated_at) ?? "—"}</span>
         <span>due: none set</span>
-        <span>
-          trace{" "}
-          <Link href={`/goals/${goalId}/events`}>
-            <span className="mono">{request.trace_id}</span>
-          </Link>
+        <span className="req-trace">
+          trace <IdChip id={request.trace_id} label="trace id" />
         </span>
       </div>
       {request.description ? <p className="small muted">{request.description}</p> : null}

@@ -29,9 +29,7 @@ export default async function SpaceViewPage({
     <div>
       <div className="view-head">
         <h1>Space View</h1>
-        <span className="vh-sub">
-          topology · trace · health — projection of the durable event ledger (doc 05)
-        </span>
+        <span className="vh-sub">topology · trace · health — projection of the durable event ledger</span>
       </div>
       <p className="small muted">
         Projection from <code>GET /api/v1/goals/{goalId}/space-view</code>. The panel polls that

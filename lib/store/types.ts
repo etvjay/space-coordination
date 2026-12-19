@@ -178,7 +178,53 @@ export interface SpaceViewProjection {
   };
   /** Highest event_seq recorded for this goal, or null when no events exist. */
   event_cursor: number | null;
+  /** Live agent executions on this goal — the visible Fireworks Nexus activity feed. */
+  agent_activity: SpaceViewAgentActivity;
 }
+
+/**
+ * One agent execution as shown in the public activity feed. `model` is the model that
+ * SERVED the call (recorded from the provider response); `requested_model` is what the app
+ * asked for — always "auto": the Fireworks Nexus Auto router picks the serving model per
+ * call, and the pair is the router proof shown in the UI.
+ */
+export interface SpaceViewExecutionSummary {
+  id: string;
+  task_id: string;
+  task_title: string;
+  provider: string;
+  requested_model: string;
+  model: string | null;
+  status: string;
+  execution_mode: string | null;
+  cost_usd: number | null;
+  duration_ms: number | null;
+  /** Draft artifact version the execution produced, when it completed. */
+  artifact_version_id: string | null;
+  /** Candidate evidence rows the execution recorded. */
+  evidence_count: number | null;
+  /** Latest deterministic verification result on that version, when one was run. */
+  verification_result: "passed" | "failed" | null;
+  simulated: boolean;
+  created_at: string;
+}
+
+/** The agent-activity section of the Space View projection (public read). */
+export interface SpaceViewAgentActivity {
+  /** Most recent first, capped (20). */
+  executions: SpaceViewExecutionSummary[];
+  /** Sum of recorded per-execution costs, rounded to 4 decimals. */
+  total_cost_usd: number;
+  /** Distinct models that served executions on this goal (the router story). */
+  served_models: string[];
+  /** True only in live mode when the public demo-run action may be offered right now. */
+  demo_run_available: boolean;
+  /** Human-readable reason when demo_run_available is false (shown by the UI). */
+  demo_run_note: string;
+}
+
+/** Marker title of the seeded task the public demo-run action executes. */
+export const DEMO_RUN_TASK_TITLE = "Live demo — run the agent";
 
 export interface CommandContext {
   principalId: string;
@@ -422,6 +468,12 @@ export interface SpaceCoordStore {
   getDecisionDossier(goalId: string): Promise<DecisionDossierRecord | null>;
   listEvents(goalId: string, after: number, limit: number): Promise<EventPage>;
   getSpaceView(goalId: string): Promise<SpaceViewProjection | null>;
+  /** Agent-execution summaries for the public activity feed (most recent first). Throws GOAL_NOT_FOUND (404). */
+  listGoalExecutionSummaries(goalId: string, limit?: number): Promise<SpaceViewExecutionSummary[]>;
+  /** The seeded live-demo task the public demo-run action executes, or null when absent. */
+  getDemoRunTask(goalId: string): Promise<TaskRecord | null>;
+  /** Executions on the demo task within the last `hours` (budget check for the public demo action). */
+  countRecentDemoRuns(goalId: string, hours: number): Promise<number>;
   /** Creates a document metadata row (idempotent per goal + content_sha256) and emits document.uploaded. */
   createDocument(
     goalId: string,

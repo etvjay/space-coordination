@@ -62,13 +62,15 @@ import type {
   MetricView,
   SourceSpaceRecord,
   SpaceCoordStore,
+  SpaceViewAgentActivity,
+  SpaceViewExecutionSummary,
   SpaceViewProjection,
   TaskCriterion,
   TaskRecord,
   VerificationRunInput,
   VerificationRunRecord,
 } from "./types";
-import { StoreError } from "./types";
+import { DEMO_RUN_TASK_TITLE, StoreError } from "./types";
 import type {
   CoordinationDeclineInput,
   CoordinationRequestCreateInput,
@@ -430,6 +432,23 @@ interface ExecutionRow {
   updated_at: Date | string;
 }
 
+/** Row shape of the public agent-activity query (executions + task title + draft version). */
+interface ExecutionSummaryRow {
+  id: string;
+  task_id: string;
+  task_title: string;
+  provider: string;
+  model: string;
+  status: string;
+  duration_ms: number | string | null;
+  created_at: Date | string;
+  draft_version_id: string | null;
+  evidence_count: number | string | null;
+  verification_result: string | null;
+  /** Numeric comes back as a string from node-postgres. */
+  cost_usd: string | number | null;
+}
+
 interface ArtifactRow {
   id: string;
   organization_id: string;
@@ -621,6 +640,106 @@ function mapExecution(
     created_at: iso(row.created_at),
     simulated: false,
   };
+}
+
+/**
+ * Public activity-feed row → SpaceViewExecutionSummary. `model` is the row's recorded model
+ * (the SERVED model once the provider answered — completeExecutionWithDraftVersion writes
+ * the served model back to executions.model); `requested_model` is always "auto" because
+ * the Fireworks Nexus Auto router is what the app asks for. `cost_usd` is not a migration-001
+ * column: it is read back from the recorded execution.completed event data (provider-reported
+ * usage.cost), never recomputed or invented. `simulated` is always false: live rows only.
+ */
+function mapExecutionSummary(row: ExecutionSummaryRow): SpaceViewExecutionSummary {
+  const verification =
+    row.verification_result === "passed" || row.verification_result === "failed"
+      ? row.verification_result
+      : null;
+  return {
+    id: row.id,
+    task_id: row.task_id,
+    task_title: row.task_title,
+    provider: row.provider,
+    requested_model: "auto",
+    model: row.model === null || row.model === undefined || row.model === "" ? null : row.model,
+    status: row.status,
+    execution_mode: "inline",
+    cost_usd:
+      row.cost_usd === null || row.cost_usd === undefined ? null : Number(row.cost_usd),
+    duration_ms:
+      row.duration_ms === null || row.duration_ms === undefined
+        ? null
+        : Number(row.duration_ms),
+    artifact_version_id: row.draft_version_id,
+    // No draft version → no evidence rows to count: null, not a fabricated zero.
+    evidence_count:
+      row.draft_version_id === null || row.evidence_count === null || row.evidence_count === undefined
+        ? null
+        : Number(row.evidence_count),
+    verification_result: verification,
+    simulated: false,
+    created_at: iso(row.created_at),
+  };
+}
+
+/** Most recent first, capped by the caller's limit. Shared by the store method and getSpaceView. */
+const EXECUTION_SUMMARY_SQL = `
+  select e.id,
+         e.task_id,
+         t.title as task_title,
+         e.provider,
+         e.model,
+         e.status,
+         e.duration_ms,
+         e.created_at,
+         av.id as draft_version_id,
+         (select count(*)::int from evidence ev where ev.artifact_version_id = av.id) as evidence_count,
+         (select vr.result from verification_runs vr
+           where vr.artifact_version_id = av.id
+           order by vr.created_at desc, vr.id desc
+           limit 1) as verification_result,
+         (select (evt.data->>'cost_usd')::numeric from domain_events evt
+           where evt.aggregate_id = e.id and evt.event_type = 'execution.completed'
+           order by evt.recorded_at desc
+           limit 1) as cost_usd
+    from executions e
+    join tasks t on t.id = e.task_id
+    left join artifact_versions av on av.execution_id = e.id and av.version_number = 1
+   where e.goal_id = $1
+   order by e.created_at desc, e.id desc
+   limit $2
+`;
+
+async function selectExecutionSummaries(
+  db: DbExecutor,
+  goalId: string,
+  limit: number,
+): Promise<SpaceViewExecutionSummary[]> {
+  const result = await db.query<ExecutionSummaryRow>(EXECUTION_SUMMARY_SQL, [goalId, limit]);
+  return result.rows.map(mapExecutionSummary);
+}
+
+function round4(value: number): number {
+  return Math.round(value * 10000) / 10000;
+}
+
+/** Env name for the public demo-run daily budget (per 24h, per goal). */
+export const DEMO_RUN_DAILY_LIMIT_ENV = "SPACECOORD_DEMO_RUN_DAILY_LIMIT";
+export const DEFAULT_DEMO_RUN_DAILY_LIMIT = 20;
+export const DEMO_RUN_BUDGET_WINDOW_HOURS = 24;
+/** Shown by the mock store (and by the live store when the deployment runs in mock mode). */
+export const DEMO_RUN_MOCK_NOTE =
+  "Mock mode: no live Fireworks calls; run the live deployment for the real thing.";
+
+/** Parses SPACECOORD_DEMO_RUN_DAILY_LIMIT: positive integer, default 20, minimum 1. */
+export function readDemoRunDailyLimit(
+  env: Record<string, string | undefined> = process.env,
+): number {
+  const raw = env[DEMO_RUN_DAILY_LIMIT_ENV];
+  if (typeof raw !== "string" || raw.trim() === "") return DEFAULT_DEMO_RUN_DAILY_LIMIT;
+  const parsed = Number.parseInt(raw.trim(), 10);
+  if (!Number.isFinite(parsed)) return DEFAULT_DEMO_RUN_DAILY_LIMIT;
+  return Math.max(1, parsed);
 }
 
 function mapArtifact(row: ArtifactRow): ArtifactRecord {
@@ -3331,13 +3450,85 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
                 : noDataMetric(NO_DATA_DEFINITIONS.evidence_completeness);
           }
 
+          // Agent activity: the visible Fireworks Nexus feed for this goal (most recent 20
+          // executions) plus the public demo-run availability gate. Availability is only
+          // computed in live mode; a mock-mode deployment shows the honest mock note.
+          const executionSummaries = await selectExecutionSummaries(tx, goalId, 20);
+          const totalCostUsd = round4(
+            executionSummaries.reduce((sum, row) => sum + (row.cost_usd ?? 0), 0),
+          );
+          // "auto" is the requested router alias, never a served model — exclude it so the
+          // served_models list is the router story, not a restatement of requested_model.
+          const servedModels = [
+            ...new Set(
+              executionSummaries
+                .map((row) => row.model)
+                .filter(
+                  (model): model is string =>
+                    typeof model === "string" && model !== "" && model !== "auto",
+                ),
+            ),
+          ];
+          let demoRunAvailable = false;
+          let demoRunNote = DEMO_RUN_MOCK_NOTE;
+          if (!getConfig().isMock) {
+            const demoTaskResult = await tx.query<TaskRow>(
+              `select * from tasks
+                where goal_id = $1 and title = $2
+                order by created_at desc, id desc
+                limit 1`,
+              [goalId, DEMO_RUN_TASK_TITLE],
+            );
+            const demoTaskRow = demoTaskResult.rows[0];
+            if (!demoTaskRow) {
+              demoRunNote = "The live demo task is not staged on this goal.";
+            } else if (demoTaskRow.status !== "ready" && demoTaskRow.status !== "in_progress") {
+              demoRunNote = "Demo task is not ready to run.";
+            } else {
+              const runningResult = await tx.query<{ count: number | string }>(
+                `select count(*)::int as count
+                   from executions
+                  where task_id = $1 and status = 'running'`,
+                [demoTaskRow.id],
+              );
+              if (Number(runningResult.rows[0]?.count ?? 0) > 0) {
+                demoRunNote = "A demo run is already in progress.";
+              } else {
+                const usedResult = await tx.query<{ count: number | string }>(
+                  `select count(*)::int as count
+                     from executions e
+                     join tasks t on t.id = e.task_id
+                    where e.goal_id = $1
+                      and t.title = $2
+                      and e.created_at > now() - make_interval(hours => $3::int)`,
+                  [goalId, DEMO_RUN_TASK_TITLE, DEMO_RUN_BUDGET_WINDOW_HOURS],
+                );
+                const used = Number(usedResult.rows[0]?.count ?? 0);
+                const limit = readDemoRunDailyLimit();
+                if (used >= limit) {
+                  demoRunNote = `Daily demo budget reached (${used} of ${limit} in 24h).`;
+                } else {
+                  demoRunAvailable = true;
+                  demoRunNote = "Runs a real Fireworks Nexus Auto call; budget-capped.";
+                }
+              }
+            }
+          }
+          const agentActivity: SpaceViewAgentActivity = {
+            executions: executionSummaries,
+            total_cost_usd: totalCostUsd,
+            served_models: servedModels,
+            demo_run_available: demoRunAvailable,
+            demo_run_note: demoRunNote,
+          };
+
           return {
             goal_id: goalId,
             generated_at: new Date().toISOString(),
             backend: "supabase",
             simulated: false,
             note:
-              "LIVE — projection computed from Postgres records (backend supabase, simulated: false): source spaces, coordination requests, tasks and dependencies, plus three metrics (acknowledgement latency, blocked duration, evidence completeness) measured from stored coordination, dependency and evidence rows. Every metric reports state=no_data rather than a fabricated value when no sample exists.",
+              "LIVE — projection computed from Postgres records (backend supabase, simulated: false): source spaces, coordination requests, tasks and dependencies, plus three metrics (acknowledgement latency, blocked duration, evidence completeness) measured from stored coordination, dependency and evidence rows, and agent_activity listing the most recent agent executions recorded for this goal. Every metric reports state=no_data rather than a fabricated value when no sample exists.",
             goal: {
               id: goal.id,
               title: goal.title,
@@ -3377,9 +3568,61 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
               evidence_completeness: evidenceCompleteness,
             },
             event_cursor: maxSeq === null || maxSeq === undefined ? null : Number(maxSeq),
+            agent_activity: agentActivity,
           };
         }),
       );
+    },
+
+    async listGoalExecutionSummaries(
+      goalId: string,
+      limit = 20,
+    ): Promise<SpaceViewExecutionSummary[]> {
+      const safeLimit = Number.isFinite(limit) ? Math.min(Math.max(Math.trunc(limit), 1), 100) : 20;
+      return withDb("listGoalExecutionSummaries", (db) =>
+        db.transaction(async (tx) => {
+          const goalResult = await tx.query<{ id: string }>(
+            "select id from goal_spaces where id = $1",
+            [goalId],
+          );
+          if (!goalResult.rows[0]) {
+            throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+              goal_id: goalId,
+            });
+          }
+          return selectExecutionSummaries(tx, goalId, safeLimit);
+        }),
+      );
+    },
+
+    async getDemoRunTask(goalId: string): Promise<TaskRecord | null> {
+      return withDb("getDemoRunTask", async (db) => {
+        const result = await db.query<TaskRow>(
+          `select * from tasks
+            where goal_id = $1 and title = $2
+            order by created_at desc, id desc
+            limit 1`,
+          [goalId, DEMO_RUN_TASK_TITLE],
+        );
+        const row = result.rows[0];
+        return row ? mapTask(row) : null;
+      });
+    },
+
+    async countRecentDemoRuns(goalId: string, hours: number): Promise<number> {
+      const windowHours = Number.isFinite(hours) ? Math.max(1, Math.trunc(hours)) : 24;
+      return withDb("countRecentDemoRuns", async (db) => {
+        const result = await db.query<{ count: number | string }>(
+          `select count(*)::int as count
+             from executions e
+             join tasks t on t.id = e.task_id
+            where e.goal_id = $1
+              and t.title = $2
+              and e.created_at > now() - make_interval(hours => $3::int)`,
+          [goalId, DEMO_RUN_TASK_TITLE, windowHours],
+        );
+        return Number(result.rows[0]?.count ?? 0);
+      });
     },
 
     async createDocument(

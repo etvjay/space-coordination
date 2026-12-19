@@ -41,12 +41,12 @@ export default async function DecisionDossierPage({
         <div className="card">
           <h3>Dossier not assembled yet</h3>
           <p>
-            No decision dossier has been assembled for this goal yet. The dossier composes only
-            from accepted artifact versions and explicit unresolved items (doc 10 §3F).
+            No decision dossier has been assembled for this goal yet. The dossier composes only from
+            accepted artifact versions and explicit unresolved items — never from draft, submitted,
+            revision-requested or rejected versions.
           </p>
           <p className="small muted">
-            No accepted versions → the dossier cannot compose. Draft, submitted, revision-requested
-            and rejected versions are never used as dossier evidence.
+            No accepted versions → the dossier cannot compose yet.
           </p>
           <p className="small">
             <Link href={`/goals/${goalId}`}>← Back to Goal Space</Link>
@@ -73,6 +73,10 @@ export default async function DecisionDossierPage({
         <span className="mock-tag">schema {content.schema_version}</span>
       </div>
 
+      <div className="disclaimer-note" role="note" data-testid="dossier-disclaimer">
+        <b>Disclaimer.</b> {content.disclaimer}
+      </div>
+
       <div className="card">
         <dl className="kv small">
           <dt>Goal id</dt>
@@ -95,8 +99,6 @@ export default async function DecisionDossierPage({
             {dossier.artifact_version.version_number} ·{" "}
             <code>{dossier.artifact_version.id}</code>
           </dd>
-          <dt>Disclaimer</dt>
-          <dd>{content.disclaimer}</dd>
         </dl>
       </div>
 
@@ -203,18 +205,19 @@ export default async function DecisionDossierPage({
             criterion.evidence.map((anchor, index) => (
               <blockquote
                 key={`${anchor.artifact_version_id}-${anchor.criterion_id}-${anchor.page_number}-${index}`}
-                className="card small"
+                className="quote-card"
+                cite={`document ${anchor.document_id} page ${anchor.page_number}`}
               >
-                <p>{anchor.quote_text}</p>
-                <div className="small muted">
-                  Source: <code>{anchor.document_filename ?? anchor.document_id}</code> · page{" "}
-                  {anchor.page_number} · version <code>{anchor.artifact_version_id}</code>
-                  {anchor.locator ? (
-                    <>
-                      {" "}
-                      · locator <code>{anchor.locator}</code>
-                    </>
-                  ) : null}
+                <p className="quote-text">{anchor.quote_text}</p>
+                <div className="quote-source">
+                  <span className="quote-file" title={anchor.document_filename ?? anchor.document_id}>
+                    {anchor.document_filename ?? anchor.document_id}
+                  </span>
+                  <span>page {anchor.page_number}</span>
+                  <span className="badge-mono" title={`accepted version ${anchor.artifact_version_id}`}>
+                    version {anchor.artifact_version_id.slice(0, 8)}…
+                  </span>
+                  {anchor.locator ? <span>locator {anchor.locator}</span> : null}
                 </div>
               </blockquote>
             ))

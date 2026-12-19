@@ -1,0 +1,290 @@
+"use client";
+
+import { useEffect, useRef, useState } from "react";
+import { IdChip } from "@/components/IdChip";
+import { RunAgentButton } from "@/components/RunAgentButton";
+import { StatusChip } from "@/components/StatusChip";
+import type { StatusTone } from "@/components/StatusChip";
+import type { SpaceViewAgentActivity, SpaceViewExecutionSummary } from "@/lib/store/types";
+
+/**
+ * Agent activity — the live Fireworks Nexus Auto feed (the centerpiece of the
+ * public Space View).
+ *
+ * Everything rendered comes from the projection's `agent_activity`: served
+ * models, requested model, total spend, per-execution latency/cost/evidence/
+ * verification. No number is computed locally beyond unit formatting; a null
+ * field renders as an em dash or an explicit "not … yet" label, never a fake
+ * value. Simulated rows keep a visible `simulated` tag.
+ *
+ * New execution ids that appear through the 2s polling get a brief highlight
+ * flash (`.flash`) so a demo run is seen landing.
+ *
+ * `activity` is typed non-optional on the projection, but the panel narrows it
+ * defensively: an absent field renders the empty state and no run button —
+ * never fabricated data.
+ */
+
+const MAX_SHOWN = 8;
+
+/* ------------------------------------------------------------------ *
+ * Deterministic formatting (server render and hydration must agree)
+ * ------------------------------------------------------------------ */
+
+function formatCost(usd: number | null | undefined): string {
+  return typeof usd === "number" && Number.isFinite(usd) ? `$${usd.toFixed(4)}` : "—";
+}
+
+function formatLatency(ms: number | null | undefined): string {
+  if (typeof ms !== "number" || !Number.isFinite(ms) || ms < 0) return "—";
+  const seconds = ms / 1000;
+  if (seconds < 60) return `${seconds.toFixed(1)} s`;
+  const minutes = Math.floor(seconds / 60);
+  const rest = Math.round(seconds % 60);
+  return `${minutes}m ${String(rest).padStart(2, "0")}s`;
+}
+
+function formatClock(iso: string): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  return `${parsed.toISOString().slice(11, 19)}Z`;
+}
+
+function relativeTime(iso: string, now: number): string {
+  const parsed = new Date(iso);
+  if (Number.isNaN(parsed.getTime())) return iso;
+  const seconds = Math.max(0, Math.floor((now - parsed.getTime()) / 1000));
+  if (seconds < 60) return "just now";
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes} min ago`;
+  const hours = Math.floor(minutes / 60);
+  if (hours < 24) return `${hours} h ago`;
+  return `${Math.floor(hours / 24)} d ago`;
+}
+
+/**
+ * Relative created time ("3 min ago") computed only after mount, so the server
+ * markup (absolute UTC clock, deterministic) and client hydration always agree.
+ * The absolute timestamp stays available on the title attribute.
+ */
+function RelativeTime({ iso }: { iso: string }) {
+  const [label, setLabel] = useState<string | null>(null);
+  useEffect(() => {
+    const update = () => setLabel(relativeTime(iso, Date.now()));
+    update();
+    const timer = window.setInterval(update, 30_000);
+    return () => window.clearInterval(timer);
+  }, [iso]);
+  return (
+    <time dateTime={iso} title={iso}>
+      {label ?? formatClock(iso)}
+    </time>
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Per-execution presentation
+ * ------------------------------------------------------------------ */
+
+function executionTone(execution: SpaceViewExecutionSummary): StatusTone {
+  if (execution.status === "completed") return "ok";
+  if (execution.status === "failed" || execution.status === "timed_out") return "failed";
+  if (execution.status === "running" || execution.status === "queued") return "active";
+  return "neutral";
+}
+
+function ExecutionCard({
+  execution,
+  flash,
+}: {
+  execution: SpaceViewExecutionSummary;
+  flash: boolean;
+}) {
+  const running = execution.status === "running" || execution.status === "queued";
+  const servedBy =
+    execution.model !== null && execution.model.length > 0
+      ? `served by ${execution.model}`
+      : running
+        ? "routing…"
+        : "model not recorded";
+  const evidence =
+    typeof execution.evidence_count === "number"
+      ? `${execution.evidence_count} evidence anchor${execution.evidence_count === 1 ? "" : "s"}`
+      : "evidence not recorded";
+  const verification =
+    execution.verification_result === "passed" ? (
+      <StatusChip tone="ok" title="Latest deterministic verification on the draft version">
+        verified — passed
+      </StatusChip>
+    ) : execution.verification_result === "failed" ? (
+      <StatusChip tone="failed" title="Latest deterministic verification on the draft version">
+        verification failed
+      </StatusChip>
+    ) : (
+      <StatusChip tone="neutral">not verified yet</StatusChip>
+    );
+  const detail = [
+    `execution ${execution.id}`,
+    `task ${execution.task_id}`,
+    `provider ${execution.provider}`,
+    `requested model ${execution.requested_model}`,
+    `mode ${execution.execution_mode ?? "not recorded"}`,
+    execution.artifact_version_id
+      ? `draft version ${execution.artifact_version_id}`
+      : "no draft version",
+    execution.simulated ? "simulated row" : "live row",
+  ].join(" · ");
+
+  return (
+    <article className={`aa-exec${flash ? " flash" : ""}`} data-execution-id={execution.id} title={detail}>
+      <div className="aa-exec-main">
+        <StatusChip tone={executionTone(execution)} pulse={running}>
+          {running ? "running" : execution.status}
+        </StatusChip>
+        <span className="aa-exec-task">{execution.task_title}</span>
+        {execution.simulated ? <span className="mock-tag">simulated</span> : null}
+        <span className="aa-exec-time">
+          <RelativeTime iso={execution.created_at} />
+        </span>
+      </div>
+      <div className="aa-exec-meta">
+        <span className="aa-exec-served">{servedBy}</span>
+        <span className="aa-num">{formatLatency(execution.duration_ms)}</span>
+        <span className="aa-num">{formatCost(execution.cost_usd)}</span>
+        <span>{evidence}</span>
+        {verification}
+        <IdChip id={execution.id} label="execution id" />
+      </div>
+    </article>
+  );
+}
+
+/* ------------------------------------------------------------------ *
+ * Section
+ * ------------------------------------------------------------------ */
+
+export function AgentActivity({
+  goalId,
+  activity,
+  simulated,
+}: {
+  goalId: string;
+  activity: SpaceViewAgentActivity | null;
+  simulated: boolean;
+}) {
+  const executions =
+    activity && Array.isArray(activity.executions)
+      ? [...activity.executions].sort((a, b) =>
+          a.created_at === b.created_at ? b.id.localeCompare(a.id) : b.created_at.localeCompare(a.created_at),
+        )
+      : [];
+
+  // Flash newly-appearing execution ids (the demo run landing via polling).
+  const seenRef = useRef<Set<string> | null>(null);
+  const [flashIds, setFlashIds] = useState<ReadonlySet<string>>(new Set());
+  useEffect(() => {
+    const ids = new Set(executions.map((execution) => execution.id));
+    const previous = seenRef.current;
+    seenRef.current = ids;
+    if (previous === null) return; // first render: nothing is "new"
+    const fresh = [...ids].filter((id) => !previous.has(id));
+    if (fresh.length === 0) return;
+    setFlashIds(new Set(fresh));
+    const timer = window.setTimeout(() => setFlashIds(new Set()), 2600);
+    return () => window.clearTimeout(timer);
+  }, [executions]);
+
+  const note = activity?.demo_run_note ?? null;
+  const available = activity ? activity.demo_run_available === true : false;
+  const shown = executions.slice(0, MAX_SHOWN);
+  const hiddenCount = executions.length - shown.length;
+  const servedModels = activity?.served_models ?? [];
+  const requestedModels = [
+    ...new Set(executions.map((execution) => execution.requested_model).filter(Boolean)),
+  ];
+
+  return (
+    <section className="panel agent-activity" data-testid="agent-activity" aria-labelledby="agent-activity-title">
+      <div className="panel-head">
+        <h2 id="agent-activity-title">Agent activity</h2>
+        <span className="ph-sub">live on Fireworks Nexus Auto</span>
+        <div className="ph-right">
+          {simulated ? null : (
+            <RunAgentButton
+              goalId={goalId}
+              available={available}
+              note={note ?? "Agent activity is not included in this projection yet."}
+            />
+          )}
+        </div>
+      </div>
+      <div className="panel-body">
+        {simulated && note ? <p className="aa-note" data-testid="agent-activity-note">{note}</p> : null}
+
+        {executions.length === 0 ? (
+          <div className="empty aa-empty">
+            <div className="e-glyph" aria-hidden="true">
+              ◇
+            </div>
+            <h3>No agent executions yet</h3>
+            <p>
+              No agent executions yet — run the agent to see one appear here. Each card shows the
+              served model, latency, cost, evidence anchors and verification result of one real
+              execution.
+            </p>
+          </div>
+        ) : (
+          <>
+            <div className="aa-summary">
+              <div className="aa-models">
+                <span className="aa-summary-label">Served models</span>
+                <div className="aa-model-chips">
+                  {servedModels.map((model) => (
+                    <span className="model-chip" key={model}>
+                      {model}
+                    </span>
+                  ))}
+                </div>
+              </div>
+              {requestedModels.length > 0 ? (
+                <p className="aa-routing">
+                  requested model: {requestedModels.join(", ")} → routed per call by Nexus Auto
+                </p>
+              ) : null}
+              <div className="aa-totals">
+                <div className="aa-total">
+                  <span className="aa-total-val">{formatCost(activity?.total_cost_usd ?? null)}</span>
+                  <span className="aa-total-label">total spend</span>
+                </div>
+                <div className="aa-total">
+                  <span className="aa-total-val">{executions.length}</span>
+                  <span className="aa-total-label">{executions.length === 1 ? "execution" : "executions"}</span>
+                </div>
+              </div>
+            </div>
+
+            <div className="aa-exec-list">
+              {shown.map((execution) => (
+                <ExecutionCard
+                  key={execution.id}
+                  execution={execution}
+                  flash={flashIds.has(execution.id)}
+                />
+              ))}
+            </div>
+            {hiddenCount > 0 ? (
+              <p className="small muted aa-more">
+                {hiddenCount} earlier execution{hiddenCount === 1 ? "" : "s"} not shown — the
+                projection caps the feed at the 20 most recent.
+              </p>
+            ) : null}
+          </>
+        )}
+      </div>
+      <div className="panel-note">
+        costs are provider-reported usage costs · latency is provider-reported duration · nothing is
+        auto-accepted: draft versions still need human acceptance
+      </div>
+    </section>
+  );
+}
