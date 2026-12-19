@@ -552,6 +552,16 @@ describe("POST /api/v1/goals/{goalId}/demo-run — live execution", () => {
     );
     // Most recent first.
     expect(twoRows[0]?.id).toBe(secondBody.data.execution.id);
+    // Regression: every execution resolves its own artifact version — including the second
+    // execution, whose version is version_number 2 of the SAME artifact (not a new artifact).
+    // Joining on version_number = 1 silently dropped it (live incident 2026-12-18).
+    for (const row of twoRows) {
+      expect(row.artifact_version_id, `version for exec ${row.id}`).toBeTruthy();
+      expect(row.evidence_count, `evidence for exec ${row.id}`).toBe(3);
+      expect(row.verification_result, `verification for exec ${row.id}`).toBe("passed");
+    }
+    expect(twoRows[0]?.artifact_version_id).toBe(secondBody.data.artifact_version.id);
+    expect(twoRows[1]?.artifact_version_id).toBe(body.data.artifact_version.id);
     const view = await store.getSpaceView(world.goalId);
     expect(view?.agent_activity.executions).toHaveLength(2);
     expect(view?.agent_activity.total_cost_usd).toBe(0.0084);

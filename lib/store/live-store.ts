@@ -665,7 +665,7 @@ function mapExecutionSummary(row: ExecutionSummaryRow): SpaceViewExecutionSummar
     status: row.status,
     execution_mode: "inline",
     cost_usd:
-      row.cost_usd === null || row.cost_usd === undefined ? null : Number(row.cost_usd),
+      row.cost_usd === null || row.cost_usd === undefined ? null : round4(Number(row.cost_usd)),
     duration_ms:
       row.duration_ms === null || row.duration_ms === undefined
         ? null
@@ -704,7 +704,7 @@ const EXECUTION_SUMMARY_SQL = `
            limit 1) as cost_usd
     from executions e
     join tasks t on t.id = e.task_id
-    left join artifact_versions av on av.execution_id = e.id and av.version_number = 1
+    left join artifact_versions av on av.execution_id = e.id
    where e.goal_id = $1
    order by e.created_at desc, e.id desc
    limit $2
