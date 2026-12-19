@@ -1,8 +1,11 @@
 "use client";
 
+import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
 import type { FormEvent } from "react";
+import { LockIcon } from "@/components/icons";
+import { sessionAuthHeaders, useSession } from "@/components/session";
 
 const DEFAULT_TITLE = "Evaluate Northstar Data Systems";
 const DEFAULT_OBJECTIVE =
@@ -55,16 +58,21 @@ interface ApiErrorPayload {
 
 export function CreateGoalForm() {
   const router = useRouter();
+  const { session, expired, hydrated } = useSession();
   const [title, setTitle] = useState(DEFAULT_TITLE);
   const [objective, setObjective] = useState(DEFAULT_OBJECTIVE);
   const [constraintsText, setConstraintsText] = useState(DEFAULT_CONSTRAINTS);
   const [criteriaText, setCriteriaText] = useState(DEFAULT_CRITERIA);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  const [signInRequired, setSignInRequired] = useState(false);
+
+  const signedIn = session !== null && !expired;
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     setError(null);
+    setSignInRequired(false);
     const criteria = parseCriteria(criteriaText);
     if (!criteria.ok) {
       setError(criteria.error);
@@ -78,6 +86,8 @@ export function CreateGoalForm() {
           "content-type": "application/json",
           // Every mutating command requires an Idempotency-Key (8-128 visible ASCII chars).
           "idempotency-key": crypto.randomUUID(),
+          // The session token identifies the owner principal (lib/auth.ts verifies it).
+          ...sessionAuthHeaders(session),
         },
         body: JSON.stringify({
           title,
@@ -92,6 +102,14 @@ export function CreateGoalForm() {
       const payload: unknown = await response.json().catch(() => null);
       if (!response.ok) {
         const failure = (payload ?? {}) as ApiErrorPayload;
+        if (response.status === 401) {
+          setSignInRequired(true);
+          setError(
+            failure.error?.message ??
+              "Sign in required — your session is missing or has expired.",
+          );
+          return;
+        }
         const code = failure.error?.code ?? `HTTP_${response.status}`;
         const message = failure.error?.message ?? "Request failed";
         const issues = failure.error?.details?.issues;
@@ -113,6 +131,40 @@ export function CreateGoalForm() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (!hydrated) {
+    return (
+      <div className="card form-card" aria-busy="true">
+        <div className="skeleton sk-line" />
+        <p className="loading-note">checking session…</p>
+      </div>
+    );
+  }
+
+  if (!signedIn) {
+    return (
+      <div className="card form-card signin-required" data-testid="signin-required">
+        <div className="empty">
+          <LockIcon size={18} className="e-icon" />
+          <h3>Sign in required</h3>
+          <p>
+            Creating a Goal Space is a write command: it records the owner principal who issued
+            it, so the form needs a session. Sign in with email and password to continue — in mock
+            mode any email works (see the sign-in page for what mock mode does and does not
+            verify).
+          </p>
+          <Link className="btn primary small" href="/signin">
+            <LockIcon size={13} />
+            Sign in to create a Goal Space
+          </Link>
+        </div>
+        <p className="small muted signin-required-note">
+          Nothing is prefilled into a request until you submit. The public Space View and decision
+          dossier stay readable without an account.
+        </p>
+      </div>
+    );
   }
 
   return (
@@ -162,8 +214,21 @@ export function CreateGoalForm() {
       </p>
 
       {error ? (
-        <div className="error-box" role="alert">
-          {error}
+        <div className="error-box" role="alert" data-testid="goal-error">
+          {signInRequired ? (
+            <>
+              <div className="eb-code">UNAUTHENTICATED · sign in required</div>
+              <div className="eb-msg">
+                {error}{" "}
+                <Link className="link" href="/signin">
+                  Sign in
+                </Link>{" "}
+                and submit again.
+              </div>
+            </>
+          ) : (
+            <div className="eb-msg">{error}</div>
+          )}
         </div>
       ) : null}
 

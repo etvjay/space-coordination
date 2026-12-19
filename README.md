@@ -81,6 +81,28 @@ npm install
 npm run dev            # http://localhost:3000
 ```
 
+### Operator CLI — the full lifecycle from the terminal
+
+`cli/` ships a zero-runtime-dependency Node CLI (`node >= 20`, pure `node:fetch`) over the same
+public API the app uses — modeled on Factory's `droid exec` and Fireworks' SDK conventions:
+headless auth, `--json` envelopes, idempotency keys per mutation, clean exit codes. Full
+reference with examples: **[`docs/cli.md`](docs/cli.md)**.
+
+```bash
+node cli/spacecoord.mjs auth login --demo                    # or: --email X --password Y
+node cli/spacecoord.mjs goal show <goalId> --json            # read any goal
+node cli/spacecoord.mjs demo --goal <goalId>                 # full chain: run → submit → verify → accept → dossier
+node cli/spacecoord.mjs dossier export --goal <goalId> --out dossier.md
+```
+
+### Sign-in and the owner console
+
+`/signin` exchanges an email + password for a real Supabase Auth access token (the same
+verification path the API uses server-side). Signed-in owners get the authoring console on each
+Goal Space: create Source Spaces and mandates, upload documents, create tasks and drive task
+transitions, each posting the real command with `Authorization: Bearer` and a fresh
+`Idempotency-Key`. Anonymous visitors keep the read-only public Space View and dossier.
+
 ### MOCK mode — zero env vars, works immediately
 
 With **no** environment variables the app starts in **MOCK MODE** and every page shows the banner

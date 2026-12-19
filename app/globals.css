@@ -2367,6 +2367,360 @@ a.tab:hover {
   gap: var(--s-2);
 }
 
+/* -- session nav (header) ---------------------------------------------------- */
+/* The header grows to a second row instead of breaking nav labels mid-word. */
+.site-header {
+  height: auto;
+  min-height: var(--header-h);
+  flex-wrap: wrap;
+  padding-top: var(--s-2);
+  padding-bottom: var(--s-2);
+  row-gap: var(--s-2);
+}
+
+.site-nav {
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  row-gap: var(--s-2);
+}
+
+.site-nav a,
+.site-nav .btn,
+.nav-email {
+  white-space: nowrap;
+}
+
+.nav-session {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  padding-left: var(--s-4);
+  border-left: 1px solid var(--hair);
+}
+
+.nav-email {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--s-2);
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+  color: var(--fg-2);
+}
+
+.nav-email-text {
+  max-width: 180px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.nav-expired {
+  color: var(--warn);
+  font-family: var(--font-mono);
+  font-size: var(--fs-11);
+}
+
+.site-nav a.nav-signin {
+  display: inline-flex;
+  align-items: center;
+  height: 30px;
+  padding: 0 10px;
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r-3);
+  color: var(--fg);
+}
+
+.site-nav a.nav-signin:hover {
+  border-color: var(--accent);
+  color: var(--fg);
+}
+
+/* -- sign-in page ------------------------------------------------------------ */
+.signin-doc {
+  max-width: 720px;
+}
+
+.signin-card {
+  margin-top: var(--s-5);
+}
+
+.signin-card .notice {
+  margin-bottom: var(--s-4);
+}
+
+.signin-actions {
+  margin-top: var(--s-5);
+}
+
+.signin-demo-note {
+  margin-top: var(--s-5);
+  max-width: 64ch;
+}
+
+.signin-required .empty {
+  padding: var(--s-5) var(--s-2);
+}
+
+.signin-required-note {
+  margin: var(--s-3) auto 0;
+  max-width: 64ch;
+  text-align: center;
+}
+
+/* -- owner console ----------------------------------------------------------- */
+.console {
+  margin-top: var(--s-7);
+}
+
+.console-head {
+  margin-bottom: var(--s-3);
+}
+
+.console-head p {
+  max-width: 76ch;
+  margin: var(--s-2) 0 0;
+}
+
+.console-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-4);
+  align-items: start;
+  margin-top: var(--s-4);
+}
+
+.console-grid > .panel {
+  margin-top: 0;
+}
+
+.console-span {
+  grid-column: 1 / -1;
+}
+
+.console-panel form > label:first-child,
+.console-two label:first-child {
+  margin-top: 0;
+}
+
+.console-two {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: var(--s-2) var(--s-4);
+}
+
+.console-two + .console-two {
+  margin-top: var(--s-2);
+}
+
+.console-actions {
+  margin-top: var(--s-5);
+}
+
+.console-ok {
+  margin: var(--s-4) 0 0;
+  color: var(--ok);
+}
+
+.console-ok .id-chip {
+  margin-left: var(--s-1);
+  vertical-align: middle;
+}
+
+.console-empty {
+  padding: var(--s-4) 0 var(--s-5);
+}
+
+.console-tasks {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+}
+
+.console-task {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+  padding: var(--s-4) 0;
+  border-top: 1px solid var(--hair);
+}
+
+.console-task:first-child {
+  border-top: 0;
+  padding-top: 0;
+}
+
+.console-task:last-child {
+  padding-bottom: 0;
+}
+
+.ct-main {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-1);
+  min-width: 0;
+}
+
+.ct-title {
+  font-size: var(--fs-14);
+  font-weight: 500;
+  color: var(--fg);
+  overflow-wrap: anywhere;
+}
+
+.ct-sub {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--s-2);
+}
+
+.ct-actions {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+}
+
+.console-task .error-box {
+  margin: var(--s-2) 0 0;
+}
+
+.console-task .console-ok {
+  margin: 0;
+}
+
+.check-fieldset {
+  min-width: 0;
+  margin: var(--s-5) 0 0;
+  padding: var(--s-3) var(--s-4) var(--s-4);
+  border: 1px solid var(--hair);
+  border-radius: var(--r-3);
+}
+
+.check-fieldset legend {
+  padding: 0 var(--s-2);
+  font-size: var(--fs-12);
+  font-weight: 500;
+  color: var(--fg-2);
+}
+
+.check-list {
+  display: flex;
+  flex-direction: column;
+  gap: var(--s-2);
+}
+
+.check-row {
+  display: flex;
+  align-items: center;
+  gap: var(--s-2);
+  margin: 0;
+  font-size: var(--fs-13);
+  font-weight: 400;
+  color: var(--fg-2);
+  cursor: pointer;
+}
+
+.check-row input[type="checkbox"] {
+  flex: none;
+  width: 16px;
+  height: 16px;
+  padding: 0;
+  accent-color: var(--accent);
+}
+
+.check-title {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.file-input {
+  padding: 7px var(--s-2);
+  height: auto;
+}
+
+.file-input::file-selector-button {
+  margin-right: var(--s-3);
+  height: 28px;
+  padding: 0 var(--s-3);
+  border: 1px solid var(--hair-2);
+  border-radius: var(--r-3);
+  background: var(--raised);
+  color: var(--fg);
+  font-family: var(--font-sans);
+  font-size: var(--fs-12);
+  cursor: pointer;
+}
+
+.file-input::file-selector-button:hover {
+  background: #263449;
+}
+
+/* -- feed → dossier drill-down ---------------------------------------------- */
+.aa-jump {
+  color: inherit;
+  text-decoration: none;
+  border-bottom: 1px dotted var(--hair-2);
+  padding-bottom: 1px;
+  transition:
+    color var(--t-fast) var(--ease),
+    border-color var(--t-fast) var(--ease);
+}
+
+.aa-jump:hover {
+  color: var(--accent);
+  border-bottom-color: var(--accent);
+  text-decoration: none;
+}
+
+.aa-jump-chip {
+  display: inline-flex;
+  align-items: center;
+  border-bottom: 0;
+  padding-bottom: 0;
+}
+
+.aa-jump-chip:hover .status {
+  color: var(--accent);
+}
+
+#criterion-evidence {
+  scroll-margin-top: var(--s-7);
+}
+
+@media (max-width: 980px) {
+  .console-grid,
+  .console-two {
+    grid-template-columns: minmax(0, 1fr);
+  }
+}
+
+@media (max-width: 720px) {
+  .site-header {
+    height: auto;
+    min-height: var(--header-h);
+    flex-wrap: wrap;
+    padding-top: var(--s-2);
+    padding-bottom: var(--s-2);
+    row-gap: var(--s-2);
+  }
+  .site-nav {
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: var(--s-3);
+  }
+  .nav-session {
+    padding-left: var(--s-3);
+  }
+  .nav-email-text {
+    max-width: 130px;
+  }
+  .console {
+    margin-top: var(--s-6);
+  }
+}
+
 /* -- reduced motion ---------------------------------------------------------- */
 @media (prefers-reduced-motion: reduce) {
   :root {

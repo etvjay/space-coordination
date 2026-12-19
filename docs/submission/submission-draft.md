@@ -42,9 +42,16 @@ build. Verify each link as a stranger before submitting; keep the timestamped re
 > the next runs passed 3/3 and were accepted — that failure trail is deliberately left in the
 > demo because the ability to say no is the product.
 >
+> Operators can drive the whole lifecycle two ways: in the browser through /signin (real
+> Supabase Auth email + password) and the owner console (create Source Spaces and mandates,
+> upload documents, create tasks, drive task transitions), or fully headless through the
+> zero-dependency `spacecoord` CLI (auth, goal, space, document, task, run, verify, accept,
+> dossier export, one-command demo) with --json envelopes, idempotency keys and clean exit
+> codes — the same public API the app itself uses.
+>
 > Stack: Next.js 15, Postgres (Supabase) with schema-level invariants and triggers, no ORM,
 > Supabase Auth sessions with role-scoped capabilities, Fireworks Nexus Auto for all model
-> calls. Public repo with 266 tests, CI green on every push, honest-limits sections in the
+> calls. Public repo with 347 tests, CI green on every push, honest-limits sections in the
 > README. Built with an AI coding crew (Hermes Agent through Nexus Auto) with human review of
 > every commit; all demo data is fictional and labelled.
 

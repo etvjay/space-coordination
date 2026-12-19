@@ -1,0 +1,23 @@
+{
+  "name": "spacecoord-cli",
+  "version": "0.1.0",
+  "private": true,
+  "type": "module",
+  "description": "SpaceCoord operator CLI — headless command surface over the public /api/v1 API. Zero runtime dependencies (Node >= 20, pure node: fetch/crypto/fs).",
+  "bin": {
+    "spacecoord": "./spacecoord.mjs"
+  },
+  "engines": {
+    "node": ">=20"
+  },
+  "files": [
+    "spacecoord.mjs",
+    "lib/"
+  ],
+  "keywords": [
+    "spacecoord",
+    "cli",
+    "agent-coordination"
+  ],
+  "license": "MIT"
+}

@@ -4,6 +4,7 @@ import Link from "next/link";
 import { Fira_Code, Fira_Sans } from "next/font/google";
 import "./globals.css";
 import { ModeBanner } from "@/components/ModeBanner";
+import { SessionNav } from "@/components/SessionNav";
 import { getConfig, publicConfigSummary } from "@/lib/config";
 
 const firaSans = Fira_Sans({
@@ -48,11 +49,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
             </svg>
             SpaceCoord
           </Link>
-          <nav className="site-nav">
-            <Link href="/">Overview</Link>
-            <Link href="/goals/new">New Goal Space</Link>
-            <Link href="/api/health">API health</Link>
-          </nav>
+          <SessionNav />
         </header>
         <main className="shell">{children}</main>
         <footer className="site-footer">

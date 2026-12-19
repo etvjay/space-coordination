@@ -1,5 +1,6 @@
 "use client";
 
+import Link from "next/link";
 import { useEffect, useRef, useState } from "react";
 import { IdChip } from "@/components/IdChip";
 import { RunAgentButton } from "@/components/RunAgentButton";
@@ -99,12 +100,15 @@ function executionTone(execution: SpaceViewExecutionSummary): StatusTone {
 }
 
 function ExecutionRow({
+  goalId,
   execution,
   flash,
 }: {
+  goalId: string;
   execution: SpaceViewExecutionSummary;
   flash: boolean;
 }) {
+  const dossierHref = `/goals/${goalId}/dossier#criterion-evidence`;
   const running = execution.status === "running" || execution.status === "queued";
   const hasModel = execution.model !== null && execution.model.length > 0;
   const servedLabel = hasModel ? execution.model : running ? "routing…" : "not recorded";
@@ -175,10 +179,23 @@ function ExecutionRow({
         {formatCost(execution.cost_usd)}
       </div>
       <div className="aa-cell is-right" data-label="evidence" title={evidenceTitle}>
-        {evidence}
+        <Link
+          className="aa-jump"
+          href={dossierHref}
+          aria-label={`${evidence} — open the criterion evidence quotes in the decision dossier`}
+        >
+          {evidence}
+        </Link>
       </div>
       <div className="aa-cell" data-label="verification">
-        {verification}
+        <Link
+          className="aa-jump aa-jump-chip"
+          href={dossierHref}
+          aria-label={`Verification ${execution.verification_result ?? "not verified"} — open the criterion evidence quotes in the decision dossier`}
+          title="Open the criterion evidence quotes in the decision dossier"
+        >
+          {verification}
+        </Link>
       </div>
       <div className="aa-cell is-right aa-cell-time" data-label="started">
         <RelativeTime iso={execution.created_at} />
@@ -320,7 +337,7 @@ export function AgentActivity({
             <ul className="aa-list">
               {shown.map((execution) => (
                 <li key={execution.id}>
-                  <ExecutionRow execution={execution} flash={flashIds.has(execution.id)} />
+                  <ExecutionRow goalId={goalId} execution={execution} flash={flashIds.has(execution.id)} />
                 </li>
               ))}
             </ul>
@@ -335,7 +352,8 @@ export function AgentActivity({
       </div>
       <div className="panel-note">
         costs are provider-reported usage costs · latency is provider-reported duration · nothing is
-        auto-accepted: draft versions still need human acceptance
+        auto-accepted: draft versions still need human acceptance · evidence and verification link
+        to the criterion evidence quotes in the decision dossier
       </div>
     </section>
   );

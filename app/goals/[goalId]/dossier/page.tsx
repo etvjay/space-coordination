@@ -199,7 +199,7 @@ export default async function DecisionDossierPage({
         </table>
       </div>
 
-      <h2>Criterion evidence</h2>
+      <h2 id="criterion-evidence">Criterion evidence</h2>
       {content.criteria.map((criterion) => (
         <div className="card" key={criterion.criterion_id}>
           <h3>

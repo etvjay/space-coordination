@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { GoalConsole } from "@/components/GoalConsole";
 import { IdChip } from "@/components/IdChip";
 import { isUuid } from "@/lib/api/http";
 import { getStore } from "@/lib/store";
@@ -13,8 +14,10 @@ export default async function GoalPage({
 }) {
   const { goalId } = await params;
   if (!isUuid(goalId)) notFound();
-  const goal = await getStore().getGoal(goalId);
+  const store = getStore();
+  const goal = await store.getGoal(goalId);
   if (!goal) notFound();
+  const projection = await store.getSpaceView(goalId);
 
   return (
     <div className="doc">
@@ -66,6 +69,20 @@ export default async function GoalPage({
           </dl>
         </div>
       </div>
+
+      {projection !== null ? (
+        <GoalConsole goalId={goalId} initial={projection} />
+      ) : (
+        <div className="panel">
+          <div className="empty">
+            <h3>Console unavailable</h3>
+            <p>
+              The Space View projection for this goal could not be loaded, so the authoring console
+              has nothing to work from. The read-only view above is unaffected.
+            </p>
+          </div>
+        </div>
+      )}
 
       <h2>Definition of done</h2>
       <p className="small muted">
