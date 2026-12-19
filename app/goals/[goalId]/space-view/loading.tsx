@@ -1,36 +1,28 @@
 /**
- * Loading state for Space View (doc 18 §6): skeleton blocks + "loading from
- * durable projection". Never optimistic content.
+ * Loading state for the member Space View (same skeleton as the public one,
+ * minus the public header).
  */
 export default function SpaceViewLoading() {
   return (
-    <div>
+    <div aria-busy="true">
       <div className="view-head">
-        <h1>Space View</h1>
-        <span className="vh-sub">loading from durable projection…</span>
+        <div className="skeleton sk-line" style={{ width: 180, height: 30 }} aria-hidden="true" />
+        <span className="loading-note" role="status">
+          loading the live projection…
+        </span>
       </div>
-      <div className="stats-row" aria-hidden="true">
-        <div className="stat">
-          <div className="skeleton sk-line" />
-          <div className="skeleton sk-line" />
-          <div className="skeleton sk-line" />
-        </div>
-        <div className="stat">
-          <div className="skeleton sk-line" />
-          <div className="skeleton sk-line" />
-          <div className="skeleton sk-line" />
-        </div>
-        <div className="stat">
-          <div className="skeleton sk-line" />
-          <div className="skeleton sk-line" />
-          <div className="skeleton sk-line" />
-        </div>
+      <div className="skeleton sk-banner" aria-hidden="true" />
+      <div className="skeleton sk-block" style={{ height: 132 }} aria-hidden="true" />
+      <div className="sk-row" aria-hidden="true">
+        <div className="skeleton" style={{ width: 92, height: 30 }} />
+        <div className="skeleton" style={{ width: 70, height: 30 }} />
+        <div className="skeleton" style={{ width: 82, height: 30 }} />
       </div>
-      <div className="skeleton sk-block" aria-hidden="true" />
-      <div className="skeleton sk-block" aria-hidden="true" />
-      <p className="small muted" role="status">
-        loading from durable projection…
-      </p>
+      <div className="sk-grid" aria-hidden="true">
+        <div className="skeleton sk-block" />
+        <div className="skeleton sk-block" />
+        <div className="skeleton sk-block" />
+      </div>
     </div>
   );
 }

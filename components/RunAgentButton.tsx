@@ -1,6 +1,7 @@
 "use client";
 
 import { useEffect, useRef, useState } from "react";
+import { CheckIcon } from "@/components/icons";
 
 /**
  * "Run the agent now" — the public demo action on the guest Space View.
@@ -122,6 +123,7 @@ export function RunAgentButton({
         }}
         disabled={phase === "running"}
       >
+        {phase === "done" ? <CheckIcon size={14} /> : null}
         {label}
       </button>
       {phase === "error" && message ? (

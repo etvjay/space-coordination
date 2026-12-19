@@ -149,9 +149,7 @@ export function MetricCard(props: MetricCardProps) {
       </div>
       <div className="stat-samples">{finiteOrDash(samples)}</div>
       <div className="stat-def">
-        <b>Definition.</b> {finiteOrDash(definition)}{" "}
-        <b>Never a bare number:</b> numerator/denominator, sample size and freshness are part of
-        the value (frozen metric definitions, product-definitions §6).
+        <b>Definition.</b> {finiteOrDash(definition)}
       </div>
     </div>
   );

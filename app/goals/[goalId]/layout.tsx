@@ -1,6 +1,8 @@
 import type { ReactNode } from "react";
-import Link from "next/link";
 import { notFound } from "next/navigation";
+import { GoalTabs } from "@/components/GoalTabs";
+import { StatusChip } from "@/components/StatusChip";
+import type { StatusTone } from "@/components/StatusChip";
 import { isUuid } from "@/lib/api/http";
 import { getStore } from "@/lib/store";
 
@@ -18,22 +20,25 @@ export default async function GoalLayout({
   const goal = await getStore().getGoal(goalId);
   if (!goal) notFound();
 
+  const tone: StatusTone =
+    goal.status === "completed" ? "ok" : goal.status === "draft" ? "neutral" : "active";
+
   return (
     <div>
-      <div className="small muted">Goal Space</div>
-      <h1>{goal.title}</h1>
-      <div className="small">
-        <span className="badge">{goal.status}</span>{" "}
-        <span className="badge">criteria {goal.criteria_revision}</span>{" "}
+      <div className="view-head">
+        <h1>{goal.title}</h1>
+        <span className="vh-sub">Goal space</span>
+      </div>
+      <div className="view-meta">
+        <span className="vm-item">
+          <StatusChip tone={tone}>{goal.status}</StatusChip>
+        </span>
+        <span className="badge-mono">criteria {goal.criteria_revision}</span>
         {goal.simulated ? (
-          <span className="badge warn">simulated — in-memory mock store</span>
+          <span className="mock-tag">simulated — in-memory mock store</span>
         ) : null}
       </div>
-      <nav className="tabs">
-        <Link href={`/goals/${goalId}`}>Goal</Link>
-        <Link href={`/goals/${goalId}/space-view`}>Space View</Link>
-        <Link href={`/goals/${goalId}/events`}>Events</Link>
-      </nav>
+      <GoalTabs goalId={goalId} />
       {children}
     </div>
   );

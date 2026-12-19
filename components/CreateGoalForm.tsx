@@ -116,7 +116,7 @@ export function CreateGoalForm() {
   }
 
   return (
-    <form onSubmit={onSubmit} className="card">
+    <form onSubmit={onSubmit} className="card form-card">
       <label htmlFor="goal-title">Title</label>
       <input
         id="goal-title"
@@ -161,16 +161,20 @@ export function CreateGoalForm() {
         certifications — edit or replace them.
       </p>
 
-      {error ? <div className="error-box">{error}</div> : null}
+      {error ? (
+        <div className="error-box" role="alert">
+          {error}
+        </div>
+      ) : null}
 
-      <p>
-        <button type="submit" disabled={submitting}>
+      <div className="btn-row">
+        <button type="submit" className="btn primary" disabled={submitting}>
           {submitting ? "Creating…" : "Create Goal Space"}
         </button>
-      </p>
-      <p className="small muted">
-        Sends <code>POST /api/v1/goals</code> with a generated <code>Idempotency-Key</code>.
-      </p>
+        <span className="small muted">
+          Sends <code>POST /api/v1/goals</code> with a generated <code>Idempotency-Key</code>.
+        </span>
+      </div>
     </form>
   );
 }

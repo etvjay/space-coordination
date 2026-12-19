@@ -34,43 +34,47 @@ export default async function EventsPage({
       </p>
 
       {page.events.length === 0 ? (
-        <div className="card">
-          <p className="muted">No events recorded for this goal yet.</p>
+        <div className="panel">
+          <div className="panel-body">
+            <p className="muted">No events recorded for this goal yet.</p>
+          </div>
         </div>
       ) : (
-        <table>
-          <thead>
-            <tr>
-              <th>seq</th>
-              <th>Event type</th>
-              <th>Aggregate</th>
-              <th>Occurred</th>
-              <th>Payload</th>
-            </tr>
-          </thead>
-          <tbody>
-            {page.events.map((event) => (
-              <tr key={event.event_id}>
-                <td>{event.event_seq}</td>
-                <td>
-                  <code>{event.event_type}</code>
-                </td>
-                <td className="small">
-                  {event.aggregate_type}
-                  <br />
-                  <code className="muted">{event.aggregate_id}</code>
-                </td>
-                <td className="small">{event.occurred_at}</td>
-                <td className="small">
-                  <details>
-                    <summary>data</summary>
-                    <pre>{JSON.stringify(event.data, null, 2)}</pre>
-                  </details>
-                </td>
+        <div className="table-wrap">
+          <table>
+            <thead>
+              <tr>
+                <th>seq</th>
+                <th>Event type</th>
+                <th>Aggregate</th>
+                <th>Occurred</th>
+                <th>Payload</th>
               </tr>
-            ))}
-          </tbody>
-        </table>
+            </thead>
+            <tbody>
+              {page.events.map((event) => (
+                <tr key={event.event_id}>
+                  <td className="num">{event.event_seq}</td>
+                  <td>
+                    <code>{event.event_type}</code>
+                  </td>
+                  <td className="small">
+                    {event.aggregate_type}
+                    <br />
+                    <code className="muted">{event.aggregate_id}</code>
+                  </td>
+                  <td className="small">{event.occurred_at}</td>
+                  <td className="small">
+                    <details>
+                      <summary>data</summary>
+                      <pre>{JSON.stringify(event.data, null, 2)}</pre>
+                    </details>
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </div>
       )}
       <p className="small muted">
         Events are append-only. Payloads carry ids and compact state changes — never document

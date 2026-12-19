@@ -13,6 +13,7 @@ import { StatusChip } from "@/components/StatusChip";
 import type { StatusTone } from "@/components/StatusChip";
 import { TopologyDiagram } from "@/components/TopologyDiagram";
 import type { TopologyData } from "@/components/TopologyDiagram";
+import { InfoIcon, LockIcon, PauseIcon, PlayIcon } from "@/components/icons";
 import type {
   CoordinationRequestRecord,
   MetricView,
@@ -405,11 +406,11 @@ function TopoList({
 }) {
   return (
     <div className="topo-list">
-      <div className="small muted">
+      <div className="small muted tl-list-note">
         List representation of the same topology — the diagram is never the only access path.
       </div>
       <div className="tl-row">
-        <b>Goal Space</b> — {projection.goal.title} · {projection.goal.status} · rubric{" "}
+        <b>Goal space</b> — {projection.goal.title} · {projection.goal.status} · rubric{" "}
         <span className="mono">{projection.goal.criteria_revision}</span>
       </div>
       {nodes.map(({ space, tasks, blocked, incoming, outgoing }) => (
@@ -426,13 +427,13 @@ function TopoList({
           </ul>
           {incoming.length > 0 ? (
             <div className="small">
-              ↳ incoming request “{incoming[0]?.title ?? "—"}” · {incoming[0]?.state ?? "—"} (from{" "}
+              incoming request “{incoming[0]?.title ?? "—"}” · {incoming[0]?.state ?? "—"} (from{" "}
               {spaceName(incoming[0]?.requester_space_id ?? "")})
             </div>
           ) : null}
           {outgoing.length > 0 ? (
             <div className="small">
-              ↳ outgoing request “{outgoing[0]?.title ?? "—"}” · {outgoing[0]?.state ?? "—"} (to{" "}
+              outgoing request “{outgoing[0]?.title ?? "—"}” · {outgoing[0]?.state ?? "—"} (to{" "}
               {spaceName(outgoing[0]?.target_space_id ?? "")})
             </div>
           ) : null}
@@ -470,7 +471,6 @@ function buildDiagnosis(
     return (
       <DiagnosisBanner
         tone="failed"
-        glyph="■"
         loud
         severity="BLOCKED — waiting on another space"
         meta={meta}
@@ -491,7 +491,6 @@ function buildDiagnosis(
     return (
       <DiagnosisBanner
         tone="waiting"
-        glyph="◆"
         severity="WAITING — request awaiting acknowledgement"
         meta={[since ? `requested since ${since}` : null, cursorLabel].filter(Boolean).join(" · ")}
         action="Recommended: the target space acknowledges, then responds with the required output."
@@ -511,7 +510,6 @@ function buildDiagnosis(
     return (
       <DiagnosisBanner
         tone="waiting"
-        glyph="◆"
         severity="WAITING — coordination in progress"
         meta={[since ? `since ${since}` : null, cursorLabel].filter(Boolean).join(" · ")}
         action="Recommended: the target space supplies the required output, then a human resolves the request."
@@ -531,7 +529,6 @@ function buildDiagnosis(
     return (
       <DiagnosisBanner
         tone="waiting"
-        glyph="◆"
         severity="WAITING — unresolved coordination"
         meta={cursorLabel}
         action="Recommended: review the request state on this page."
@@ -548,7 +545,6 @@ function buildDiagnosis(
     return (
       <DiagnosisBanner
         tone="resolved"
-        glyph="●"
         severity="RESOLVED — no open blockers"
         meta={`as of ${formatClock(projection.generated_at) ?? "—"} · ${cursorLabel}`}
         action="Next: check the evidence-completeness metric, then a human acceptance decision."
@@ -574,7 +570,8 @@ function SignInGate({
   onSignIn: (action: string) => void;
 }) {
   return (
-    <button type="button" className="btn warn small" onClick={() => onSignIn(action)}>
+    <button type="button" className="btn quiet small" onClick={() => onSignIn(action)}>
+      <LockIcon size={13} />
       Sign in to {action}
     </button>
   );
@@ -689,13 +686,14 @@ export function SpaceViewPanel({
 
       <AgentActivity goalId={goalId} activity={agentActivity} simulated={simulated} />
 
-      <div className="panel-meta small muted" data-testid="panel-meta">
-        <span className="badge">{projection.backend}</span>
+      <div className="panel-meta" data-testid="panel-meta">
+        <span className="badge-mono">{projection.backend}</span>
         <span>
           cursor <MonoBadge variant="cursor">{projection.event_cursor ?? "none"}</MonoBadge>
         </span>
         <span>refreshed {formatClock(lastRefreshed) ?? "on load"}</span>
         <button type="button" className="btn quiet small" onClick={() => setPaused((v) => !v)}>
+          {paused ? <PlayIcon size={13} /> : <PauseIcon size={13} />}
           {paused ? "Resume polling" : "Pause polling"}
         </button>
       </div>
@@ -736,11 +734,9 @@ export function SpaceViewPanel({
       {tab === "topology" ? (
         <>
           {spaces.length === 0 ? (
-            <>
+            <div className="panel">
               <div className="empty">
-                <div className="e-glyph" aria-hidden="true">
-                  ◇
-                </div>
+                <InfoIcon size={18} className="e-icon" />
                 <h3>No Source Spaces yet</h3>
                 <p>
                   Source Spaces are bounded, mandated workstreams created by the goal owner. Each
@@ -751,27 +747,35 @@ export function SpaceViewPanel({
                   Back to the Goal Space
                 </Link>
               </div>
-            </>
+            </div>
           ) : (
-            <>
+            <section className="panel" aria-labelledby="topology-title">
+              <div className="panel-head">
+                <div>
+                  <h2 id="topology-title">Topology map</h2>
+                  <span className="ph-sub">
+                    goal → source spaces → tasks · request arrows point from requester to target
+                  </span>
+                </div>
+              </div>
               <TopologyDiagram data={topoData} />
               <TopoList projection={projection} nodes={nodes} spaceName={spaceName} />
-            </>
+            </section>
           )}
 
           <section className="panel">
             <div className="panel-head">
-              <h2>Coordination requests</h2>
-              <span className="ph-sub">
-                {requests.length} recorded · arrow direction: requester → target
-              </span>
+              <div>
+                <h2>Coordination requests</h2>
+                <span className="ph-sub">
+                  {requests.length} recorded · arrow direction: requester → target
+                </span>
+              </div>
             </div>
             <div className="panel-body">
               {requests.length === 0 ? (
                 <div className="empty">
-                  <div className="e-glyph" aria-hidden="true">
-                    ◇
-                  </div>
+                  <InfoIcon size={18} className="e-icon" />
                   <h3>No coordination requests yet</h3>
                   <p>
                     A coordination request is a typed, attributable ask from one Source Space to
@@ -784,16 +788,18 @@ export function SpaceViewPanel({
                   </Link>
                 </div>
               ) : (
-                requests.map((request) => (
-                  <RequestCard
-                    key={request.id}
-                    request={request}
-                    goalId={goalId}
-                    guest={guest}
-                    spaceName={spaceName}
-                    onSignIn={setSignInAction}
-                  />
-                ))
+                <div className="req-grid">
+                  {requests.map((request) => (
+                    <RequestCard
+                      key={request.id}
+                      request={request}
+                      goalId={goalId}
+                      guest={guest}
+                      spaceName={spaceName}
+                      onSignIn={setSignInAction}
+                    />
+                  ))}
+                </div>
               )}
             </div>
             <div className="panel-note">
@@ -804,8 +810,12 @@ export function SpaceViewPanel({
           {guest ? (
             <section className="panel">
               <div className="panel-head">
-                <h2>Actions</h2>
-                <span className="ph-sub">guests get sign-in gates, never dead buttons</span>
+                <div>
+                  <h2>Actions</h2>
+                  <span className="ph-sub">
+                    guests get sign-in gates, never dead buttons
+                  </span>
+                </div>
               </div>
               <div className="panel-body">
                 <div className="btn-row">
@@ -831,15 +841,15 @@ export function SpaceViewPanel({
       {tab === "trace" ? (
         <section className="panel">
           <div className="panel-head">
-            <h2>Trace</h2>
-            <span className="ph-sub">causal chain per coordination request</span>
+            <div>
+              <h2>Trace</h2>
+              <span className="ph-sub">causal chain per coordination request</span>
+            </div>
           </div>
           <div className="panel-body">
             {requests.length === 0 ? (
               <div className="empty">
-                <div className="e-glyph" aria-hidden="true">
-                  ◇
-                </div>
+                <InfoIcon size={18} className="e-icon" />
                 <h3>No traces yet</h3>
                 <p>
                   A trace is the causal chain of one request: created → acknowledged → responded →
@@ -848,7 +858,7 @@ export function SpaceViewPanel({
                 </p>
               </div>
             ) : (
-              <div className="tbl-wrap">
+              <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
@@ -880,7 +890,9 @@ export function SpaceViewPanel({
                           <IdChip id={request.trace_id} label="trace id" />
                         </td>
                         <td>
-                          <Link href={`/goals/${goalId}/events`}>open the event ledger</Link>
+                          <Link className="link" href={`/goals/${goalId}/events`}>
+                            event ledger
+                          </Link>
                         </td>
                       </tr>
                     ))}
@@ -905,10 +917,13 @@ export function SpaceViewPanel({
           </div>
           <section className="panel">
             <div className="panel-head">
-              <h2>Health signals — exact definitions with caveats</h2>
+              <div>
+                <h2>Health signals</h2>
+                <span className="ph-sub">exact counts with their caveats</span>
+              </div>
             </div>
             <div className="panel-body">
-              <div className="tbl-wrap">
+              <div className="table-wrap">
                 <table>
                   <thead>
                     <tr>
@@ -986,7 +1001,7 @@ function RequestCard({
   const tone = REQUEST_STATE_TONE[request.state];
   const unresolved = isUnresolved(request);
   return (
-    <article className="req-card">
+    <article className="req-card" data-goal={goalId}>
       <div className="req-head">
         <span className="req-title">{request.title}</span>
         <StatusChip tone={tone}>{REQUEST_STATE_LABEL[request.state]}</StatusChip>
@@ -1009,7 +1024,7 @@ function RequestCard({
           trace <IdChip id={request.trace_id} label="trace id" />
         </span>
       </div>
-      {request.description ? <p className="small muted">{request.description}</p> : null}
+      {request.description ? <p className="req-desc">{request.description}</p> : null}
       {guest && unresolved ? (
         <div className="req-actions">
           <span className="small muted">This request records who acts on it:</span>

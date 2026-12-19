@@ -428,19 +428,19 @@ function Legend() {
   return (
     <div className="topo-legend" aria-label="Topology legend">
       <div className="legend-group">
-        <span className="legend-title">Nodes</span>
+        <span className="legend-title">nodes</span>
         <span className="legend-item">
-          <span className="swatch swatch-goal" aria-hidden="true" /> Goal Space
+          <span className="swatch swatch-goal" aria-hidden="true" /> Goal space
         </span>
         <span className="legend-item">
-          <span className="swatch swatch-space" aria-hidden="true" /> Source Space (tasks inside)
+          <span className="swatch swatch-space" aria-hidden="true" /> Source space (tasks inside)
         </span>
         <span className="legend-item">
           <span className="swatch swatch-line contain" aria-hidden="true" /> contains
         </span>
       </div>
       <div className="legend-group">
-        <span className="legend-title">Requests</span>
+        <span className="legend-title">requests</span>
         <span className="legend-item">
           <span className="swatch swatch-line waiting dashed" aria-hidden="true" /> open
         </span>
@@ -460,7 +460,7 @@ function Legend() {
         <span className="legend-item legend-note">arrow points from requester to target</span>
       </div>
       <div className="legend-group">
-        <span className="legend-title">Dependencies</span>
+        <span className="legend-title">dependencies</span>
         <span className="legend-item">
           <span className="swatch swatch-line dep-pending dashed" aria-hidden="true" /> pending
         </span>
@@ -479,14 +479,24 @@ function Legend() {
         </span>
       </div>
       <div className="legend-group">
-        <span className="legend-title">Status glyphs</span>
-        <span className="legend-item">○ draft / idle</span>
-        <span className="legend-item">▶ in progress</span>
-        <span className="legend-item">◆ waiting / needs input</span>
-        <span className="legend-item">■ failed / blocked</span>
-        <span className="legend-item">● done / resolved</span>
+        <span className="legend-title">status lights</span>
         <span className="legend-item">
-          <span className="legend-pulse" aria-hidden="true" /> running now
+          <span className="light is-neutral" aria-hidden="true" /> draft / idle
+        </span>
+        <span className="legend-item">
+          <span className="light is-active" aria-hidden="true" /> in progress
+        </span>
+        <span className="legend-item">
+          <span className="light is-waiting" aria-hidden="true" /> waiting / needs input
+        </span>
+        <span className="legend-item">
+          <span className="light is-failed" aria-hidden="true" /> failed / blocked
+        </span>
+        <span className="legend-item">
+          <span className="light is-ok" aria-hidden="true" /> done / resolved
+        </span>
+        <span className="legend-item">
+          <span className="light is-active pulse" aria-hidden="true" /> running now
         </span>
       </div>
     </div>
@@ -589,7 +599,7 @@ export function TopologyDiagram({ data }: { data: TopologyData }) {
                       y={drawn.pill.y - 11}
                       width={140}
                       height={22}
-                      rx={11}
+                      rx={6}
                     />
                     <text
                       className="dep-pill-text"
@@ -610,7 +620,7 @@ export function TopologyDiagram({ data }: { data: TopologyData }) {
             style={{ left: view.goal.x, top: view.goal.y, width: view.goal.w, height: view.goal.h }}
           >
             <div className="dn-eyebrow" aria-hidden="true">
-              GOAL SPACE
+              Goal space
             </div>
             <div className="dn-name dn-goal-name" title={data.goal.title}>
               {data.goal.title}

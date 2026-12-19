@@ -1,5 +1,6 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import { IdChip } from "@/components/IdChip";
 import { isUuid } from "@/lib/api/http";
 import { getStore } from "@/lib/store";
 
@@ -16,44 +17,54 @@ export default async function GoalPage({
   if (!goal) notFound();
 
   return (
-    <div>
+    <div className="doc">
       <p className="small">
-        <Link href={`/view/${goalId}`}>Public read-only Space View →</Link>
+        <Link className="link" href={`/view/${goalId}`}>
+          Public read-only Space View
+        </Link>
         {" · "}
-        <Link href={`/goals/${goalId}/dossier`}>Decision dossier →</Link>
+        <Link className="link" href={`/goals/${goalId}/dossier`}>
+          Decision dossier
+        </Link>
       </p>
 
-      <div className="card">
-        <h3>Objective</h3>
-        <p>{goal.objective}</p>
-        <dl className="kv small">
-          <dt>Goal id</dt>
-          <dd>
-            <code>{goal.id}</code>
-          </dd>
-          <dt>Owner principal</dt>
-          <dd>
-            <code>{goal.owner_principal_id}</code>
-          </dd>
-          <dt>Status</dt>
-          <dd>{goal.status}</dd>
-          <dt>Criteria revision</dt>
-          <dd>{goal.criteria_revision}</dd>
-          <dt>Created</dt>
-          <dd>{goal.created_at}</dd>
-          <dt>Constraints</dt>
-          <dd>
-            {goal.constraints.length === 0 ? (
-              <span className="muted">none recorded</span>
-            ) : (
-              <ul>
-                {goal.constraints.map((constraint) => (
-                  <li key={constraint}>{constraint}</li>
-                ))}
-              </ul>
-            )}
-          </dd>
-        </dl>
+      <div className="panel">
+        <div className="panel-head">
+          <div>
+            <h2>Objective</h2>
+          </div>
+        </div>
+        <div className="panel-body">
+          <p>{goal.objective}</p>
+          <dl className="kv">
+            <dt>Goal id</dt>
+            <dd>
+              <IdChip id={goal.id} label="goal id" />
+            </dd>
+            <dt>Owner principal</dt>
+            <dd>
+              <IdChip id={goal.owner_principal_id} label="owner principal" />
+            </dd>
+            <dt>Status</dt>
+            <dd>{goal.status}</dd>
+            <dt>Criteria revision</dt>
+            <dd>{goal.criteria_revision}</dd>
+            <dt>Created</dt>
+            <dd className="mono">{goal.created_at}</dd>
+            <dt>Constraints</dt>
+            <dd>
+              {goal.constraints.length === 0 ? (
+                <span className="muted">none recorded</span>
+              ) : (
+                <ul>
+                  {goal.constraints.map((constraint) => (
+                    <li key={constraint}>{constraint}</li>
+                  ))}
+                </ul>
+              )}
+            </dd>
+          </dl>
+        </div>
       </div>
 
       <h2>Definition of done</h2>
@@ -61,46 +72,54 @@ export default async function GoalPage({
         Evaluation criteria, not automatic certifications. Every mandatory criterion needs an
         explicit status and valid mapped evidence before an acceptance decision.
       </p>
-      <table>
-        <thead>
-          <tr>
-            <th>Criterion id</th>
-            <th>Title</th>
-            <th>Mandatory</th>
-          </tr>
-        </thead>
-        <tbody>
-          {goal.definition_of_done.map((criterion) => (
-            <tr key={criterion.id}>
-              <td>
-                <code>{criterion.id}</code>
-              </td>
-              <td>{criterion.title}</td>
-              <td>{criterion.mandatory ? "yes" : "no"}</td>
+      <div className="table-wrap">
+        <table>
+          <thead>
+            <tr>
+              <th>Criterion id</th>
+              <th>Title</th>
+              <th>Mandatory</th>
             </tr>
-          ))}
-        </tbody>
-      </table>
+          </thead>
+          <tbody>
+            {goal.definition_of_done.map((criterion) => (
+              <tr key={criterion.id}>
+                <td>
+                  <code>{criterion.id}</code>
+                </td>
+                <td>{criterion.title}</td>
+                <td>{criterion.mandatory ? "yes" : "no"}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      </div>
 
       <h2>API surface for this goal</h2>
-      <div className="card small">
-        <ul>
-          <li>
-            <code>GET /api/v1/goals/{goalId}</code> — this Goal Space
-          </li>
-          <li>
-            <code>GET /api/v1/goals/{goalId}/space-view</code> —{" "}
-            <Link href={`/goals/${goalId}/space-view`}>Space View</Link>
-          </li>
-          <li>
-            <code>GET /api/v1/goals/{goalId}/events?after=0&amp;limit=100</code> —{" "}
-            <Link href={`/goals/${goalId}/events`}>durable events</Link>
-          </li>
-          <li>
-            <code>POST /api/v1/goals/{goalId}/source-spaces</code> — create a Source Space
-            (requires <code>Idempotency-Key</code>)
-          </li>
-        </ul>
+      <div className="panel">
+        <div className="panel-body small">
+          <ul>
+            <li>
+              <code>GET /api/v1/goals/{goalId}</code> — this Goal Space
+            </li>
+            <li>
+              <code>GET /api/v1/goals/{goalId}/space-view</code> —{" "}
+              <Link className="link" href={`/goals/${goalId}/space-view`}>
+                Space View
+              </Link>
+            </li>
+            <li>
+              <code>GET /api/v1/goals/{goalId}/events?after=0&amp;limit=100</code> —{" "}
+              <Link className="link" href={`/goals/${goalId}/events`}>
+                durable events
+              </Link>
+            </li>
+            <li>
+              <code>POST /api/v1/goals/{goalId}/source-spaces</code> — create a Source Space
+              (requires <code>Idempotency-Key</code>)
+            </li>
+          </ul>
+        </div>
       </div>
     </div>
   );

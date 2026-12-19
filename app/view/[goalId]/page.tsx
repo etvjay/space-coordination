@@ -53,13 +53,15 @@ export default async function PublicSpaceViewPage({
         </span>
         {mock ? (
           <span className="mock-tag" data-testid="public-mock-tag">
-            MOCK DATA
+            mock data
           </span>
         ) : null}
       </div>
 
-      <div className="btn-row">
-        <StatusChip tone={tone}>{status}</StatusChip>
+      <div className="view-meta">
+        <span className="vm-item">
+          <StatusChip tone={tone}>{status}</StatusChip>
+        </span>
         <span
           className="badge-mono"
           title={
@@ -68,23 +70,21 @@ export default async function PublicSpaceViewPage({
               : "criteria revision while the goal is still a draft"
           }
         >
-          rubric {projection.goal.criteria_revision} · {frozen ? "IMMUTABLE" : "draft"}
+          rubric {projection.goal.criteria_revision} · {frozen ? "immutable" : "draft"}
         </span>
-        <IdChip id={projection.goal.id} label="goal id" />
+        <span className="vm-item">
+          <IdChip id={projection.goal.id} label="goal id" />
+        </span>
       </div>
 
-      {mock ? (
-        <div className="notice" data-testid="public-mock-notice">
-          DEMO MOCK — this projection comes from the in-memory mock store: no live backend is
-          configured, so every value on this page is fictional demonstration data, not live work.
-        </div>
-      ) : null}
 
       <SpaceViewPanel goalId={goalId} initial={projection} mode="guest" />
 
       <p className="small muted">
         Private drafts and member-only notes are not part of this projection.{" "}
-        <Link href={`/goals/${goalId}`}>Open the member view →</Link>
+        <Link className="link" href={`/goals/${goalId}`}>
+          Open the member view
+        </Link>
       </p>
     </div>
   );

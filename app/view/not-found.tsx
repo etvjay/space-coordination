@@ -1,4 +1,5 @@
 import Link from "next/link";
+import { InfoIcon } from "@/components/icons";
 
 /**
  * 404 body for the public guest Space View (doc 18 §6: "404 → public-link
@@ -14,9 +15,7 @@ export default function PublicSpaceViewNotFound() {
       </div>
       <div className="panel">
         <div className="empty">
-          <div className="e-glyph" aria-hidden="true">
-            ◇
-          </div>
+          <InfoIcon size={18} className="e-icon" />
           <h3>This public link does not resolve</h3>
           <p>
             A public Space View link resolves only for a Goal Space that exists and is visible to

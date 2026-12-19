@@ -5,15 +5,16 @@ import type { ReactNode } from "react";
  * what is blocking the goal — severity, affected objects (mono ids), since-time,
  * last event, recommended action. No ETA is ever fabricated.
  *
- * tone "waiting"  → something is blocked or awaiting input (◆)
- * tone "resolved" → the block cleared / no open blockers (●)
- * tone "failed"   → explicit failure state (■)
+ * tone "waiting"  → something is blocked or awaiting input (amber light)
+ * tone "resolved" → the block cleared / no open blockers (green light)
+ * tone "failed"   → explicit failure state (red light)
+ *
+ * `loud` is the BLOCKED case: the single loudest element on the page.
  */
 export type DiagnosisTone = "waiting" | "resolved" | "failed";
 
 export interface DiagnosisBannerProps {
   tone: DiagnosisTone;
-  glyph: string;
   severity: string;
   children: ReactNode;
   meta: string;
@@ -22,9 +23,14 @@ export interface DiagnosisBannerProps {
   loud?: boolean;
 }
 
+const TONE_LIGHT: Record<DiagnosisTone, string> = {
+  waiting: "waiting",
+  resolved: "ok",
+  failed: "failed",
+};
+
 export function DiagnosisBanner({
   tone,
-  glyph,
   severity,
   children,
   meta,
@@ -40,13 +46,9 @@ export function DiagnosisBanner({
     .trim();
   return (
     <div className={className} role="status">
-      <span className="d-glyph" aria-hidden="true">
-        {glyph}
-      </span>
+      <span className={`light is-${TONE_LIGHT[tone]}`} aria-hidden="true" />
       <div>
-        <div className="d-sev">
-          <b>{severity}</b>
-        </div>
+        <div className="d-sev">{severity}</div>
         <div className="d-body">{children}</div>
         <div className="d-meta">{meta}</div>
         {action ? <div className="d-action">{action}</div> : null}

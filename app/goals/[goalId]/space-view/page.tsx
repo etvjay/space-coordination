@@ -29,12 +29,16 @@ export default async function SpaceViewPage({
     <div>
       <div className="view-head">
         <h1>Space View</h1>
-        <span className="vh-sub">topology · trace · health — projection of the durable event ledger</span>
+        <span className="vh-sub">
+          topology · trace · health — projection of the durable event ledger
+        </span>
       </div>
       <p className="small muted">
         Projection from <code>GET /api/v1/goals/{goalId}/space-view</code>. The panel polls that
         endpoint every 2 seconds and shows the durable event cursor for reconnect catch-up.{" "}
-        <Link className="nw" href={`/view/${goalId}`}>Public read-only view →</Link>
+        <Link className="link nw" href={`/view/${goalId}`}>
+          Public read-only view
+        </Link>
       </p>
       <SpaceViewPanel goalId={goalId} initial={projection} initialTab={initialTab} />
     </div>

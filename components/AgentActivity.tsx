@@ -5,6 +5,7 @@ import { IdChip } from "@/components/IdChip";
 import { RunAgentButton } from "@/components/RunAgentButton";
 import { StatusChip } from "@/components/StatusChip";
 import type { StatusTone } from "@/components/StatusChip";
+import { InfoIcon } from "@/components/icons";
 import type { SpaceViewAgentActivity, SpaceViewExecutionSummary } from "@/lib/store/types";
 
 /**
@@ -16,6 +17,10 @@ import type { SpaceViewAgentActivity, SpaceViewExecutionSummary } from "@/lib/st
  * verification. No number is computed locally beyond unit formatting; a null
  * field renders as an em dash or an explicit "not … yet" label, never a fake
  * value. Simulated rows keep a visible `simulated` tag.
+ *
+ * Presentation: each execution is a flight-strip row in one aligned grid —
+ * status light, task, served-model chip, latency, cost, evidence anchors,
+ * verification, start time — so a column can be read straight down.
  *
  * New execution ids that appear through the 2s polling get a brief highlight
  * flash (`.flash`) so a demo run is seen landing.
@@ -93,7 +98,7 @@ function executionTone(execution: SpaceViewExecutionSummary): StatusTone {
   return "neutral";
 }
 
-function ExecutionCard({
+function ExecutionRow({
   execution,
   flash,
 }: {
@@ -101,27 +106,32 @@ function ExecutionCard({
   flash: boolean;
 }) {
   const running = execution.status === "running" || execution.status === "queued";
-  const servedBy =
-    execution.model !== null && execution.model.length > 0
-      ? `served by ${execution.model}`
-      : running
-        ? "routing…"
-        : "model not recorded";
+  const hasModel = execution.model !== null && execution.model.length > 0;
+  const servedLabel = hasModel ? execution.model : running ? "routing…" : "not recorded";
+  const servedTitle = hasModel
+    ? `served by ${execution.model}`
+    : running
+      ? "the router has not reported a served model yet"
+      : "served model not recorded";
   const evidence =
     typeof execution.evidence_count === "number"
-      ? `${execution.evidence_count} evidence anchor${execution.evidence_count === 1 ? "" : "s"}`
-      : "evidence not recorded";
+      ? `${execution.evidence_count} anchor${execution.evidence_count === 1 ? "" : "s"}`
+      : "not recorded";
+  const evidenceTitle =
+    typeof execution.evidence_count === "number"
+      ? `${execution.evidence_count} evidence anchor${execution.evidence_count === 1 ? "" : "s"} on the draft version`
+      : "evidence count not recorded";
   const verification =
     execution.verification_result === "passed" ? (
       <StatusChip tone="ok" title="Latest deterministic verification on the draft version">
-        verified — passed
+        passed
       </StatusChip>
     ) : execution.verification_result === "failed" ? (
       <StatusChip tone="failed" title="Latest deterministic verification on the draft version">
-        verification failed
+        failed
       </StatusChip>
     ) : (
-      <StatusChip tone="neutral">not verified yet</StatusChip>
+      <StatusChip tone="neutral">not verified</StatusChip>
     );
   const detail = [
     `execution ${execution.id}`,
@@ -136,26 +146,44 @@ function ExecutionCard({
   ].join(" · ");
 
   return (
-    <article className={`aa-exec${flash ? " flash" : ""}`} data-execution-id={execution.id} title={detail}>
-      <div className="aa-exec-main">
+    <div
+      className={`aa-row${flash ? " flash" : ""}`}
+      data-execution-id={execution.id}
+      title={detail}
+    >
+      <div className="aa-cell aa-cell-status">
         <StatusChip tone={executionTone(execution)} pulse={running}>
           {running ? "running" : execution.status}
         </StatusChip>
-        <span className="aa-exec-task">{execution.task_title}</span>
-        {execution.simulated ? <span className="mock-tag">simulated</span> : null}
-        <span className="aa-exec-time">
-          <RelativeTime iso={execution.created_at} />
+      </div>
+      <div className="aa-cell aa-cell-task">
+        <span className="aa-task-title">{execution.task_title}</span>
+        <span className="aa-task-sub">
+          {execution.simulated ? <span className="mock-tag">simulated</span> : null}
+          <IdChip id={execution.id} label="execution id" />
         </span>
       </div>
-      <div className="aa-exec-meta">
-        <span className="aa-exec-served">{servedBy}</span>
-        <span className="aa-num">{formatLatency(execution.duration_ms)}</span>
-        <span className="aa-num">{formatCost(execution.cost_usd)}</span>
-        <span>{evidence}</span>
-        {verification}
-        <IdChip id={execution.id} label="execution id" />
+      <div className="aa-cell">
+        <span className={`aa-served${hasModel ? "" : " is-unknown"}`} title={servedTitle}>
+          {servedLabel}
+        </span>
       </div>
-    </article>
+      <div className="aa-cell is-right" data-label="latency">
+        {formatLatency(execution.duration_ms)}
+      </div>
+      <div className="aa-cell is-right" data-label="cost">
+        {formatCost(execution.cost_usd)}
+      </div>
+      <div className="aa-cell is-right" data-label="evidence" title={evidenceTitle}>
+        {evidence}
+      </div>
+      <div className="aa-cell" data-label="verification">
+        {verification}
+      </div>
+      <div className="aa-cell is-right aa-cell-time" data-label="started">
+        <RelativeTime iso={execution.created_at} />
+      </div>
+    </div>
   );
 }
 
@@ -206,38 +234,45 @@ export function AgentActivity({
   return (
     <section className="panel agent-activity" data-testid="agent-activity" aria-labelledby="agent-activity-title">
       <div className="panel-head">
-        <h2 id="agent-activity-title">Agent activity</h2>
-        <span className="ph-sub">live on Fireworks Nexus Auto</span>
-        <div className="ph-right">
-          {simulated ? null : (
+        <div>
+          <h2 id="agent-activity-title">Agent activity</h2>
+          <span className="ph-sub">
+            {simulated
+              ? "simulated feed — live on Fireworks Nexus Auto in the deployed demo"
+              : "live on Fireworks Nexus Auto"}
+          </span>
+        </div>
+        {simulated ? null : (
+          <div className="ph-right">
             <RunAgentButton
               goalId={goalId}
               available={available}
               note={note ?? "Agent activity is not included in this projection yet."}
             />
-          )}
-        </div>
+          </div>
+        )}
       </div>
       <div className="panel-body">
-        {simulated && note ? <p className="aa-note" data-testid="agent-activity-note">{note}</p> : null}
+        {simulated && note ? (
+          <p className="aa-note" data-testid="agent-activity-note">
+            {note}
+          </p>
+        ) : null}
 
         {executions.length === 0 ? (
           <div className="empty aa-empty">
-            <div className="e-glyph" aria-hidden="true">
-              ◇
-            </div>
+            <InfoIcon size={18} className="e-icon" />
             <h3>No agent executions yet</h3>
             <p>
-              No agent executions yet — run the agent to see one appear here. Each card shows the
-              served model, latency, cost, evidence anchors and verification result of one real
-              execution.
+              Run the agent to see one appear here. Each row shows the served model, latency, cost,
+              evidence anchors and verification result of one execution.
             </p>
           </div>
         ) : (
           <>
             <div className="aa-summary">
-              <div className="aa-models">
-                <span className="aa-summary-label">Served models</span>
+              <div className="aa-summary-cell">
+                <span className="aa-label">served models</span>
                 <div className="aa-model-chips">
                   {servedModels.map((model) => (
                     <span className="model-chip" key={model}>
@@ -246,32 +281,49 @@ export function AgentActivity({
                   ))}
                 </div>
               </div>
-              {requestedModels.length > 0 ? (
-                <p className="aa-routing">
-                  requested model: {requestedModels.join(", ")} → routed per call by Nexus Auto
-                </p>
-              ) : null}
-              <div className="aa-totals">
-                <div className="aa-total">
-                  <span className="aa-total-val">{formatCost(activity?.total_cost_usd ?? null)}</span>
-                  <span className="aa-total-label">total spend</span>
-                </div>
-                <div className="aa-total">
-                  <span className="aa-total-val">{executions.length}</span>
-                  <span className="aa-total-label">{executions.length === 1 ? "execution" : "executions"}</span>
+              <div className="aa-summary-cell">
+                <span className="aa-label">routing</span>
+                {requestedModels.length > 0 ? (
+                  <p className="aa-routing">
+                    requested model: {requestedModels.join(", ")} → routed per call by Nexus Auto
+                  </p>
+                ) : (
+                  <p className="aa-routing">requested model not recorded</p>
+                )}
+              </div>
+              <div className="aa-summary-cell">
+                <div className="aa-totals">
+                  <div className="aa-total">
+                    <span className="aa-total-val">{formatCost(activity?.total_cost_usd ?? null)}</span>
+                    <span className="aa-total-label">total spend</span>
+                  </div>
+                  <div className="aa-total">
+                    <span className="aa-total-val">{executions.length}</span>
+                    <span className="aa-total-label">
+                      {executions.length === 1 ? "execution" : "executions"}
+                    </span>
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="aa-exec-list">
-              {shown.map((execution) => (
-                <ExecutionCard
-                  key={execution.id}
-                  execution={execution}
-                  flash={flashIds.has(execution.id)}
-                />
-              ))}
+            <div className="aa-head-row" aria-hidden="true">
+              <span>status</span>
+              <span>task</span>
+              <span>served model</span>
+              <span className="is-right">latency</span>
+              <span className="is-right">cost</span>
+              <span className="is-right">evidence</span>
+              <span>verification</span>
+              <span className="is-right">started</span>
             </div>
+            <ul className="aa-list">
+              {shown.map((execution) => (
+                <li key={execution.id}>
+                  <ExecutionRow execution={execution} flash={flashIds.has(execution.id)} />
+                </li>
+              ))}
+            </ul>
             {hiddenCount > 0 ? (
               <p className="small muted aa-more">
                 {hiddenCount} earlier execution{hiddenCount === 1 ? "" : "s"} not shown — the

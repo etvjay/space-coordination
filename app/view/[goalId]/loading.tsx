@@ -8,7 +8,7 @@ export default function PublicSpaceViewLoading() {
     <div aria-busy="true">
       <div className="view-head">
         <div className="skeleton sk-line" style={{ width: "42%", height: 30 }} aria-hidden="true" />
-        <span className="sk-inline-note" role="status">
+        <span className="loading-note" role="status">
           loading the live projection…
         </span>
       </div>
@@ -25,7 +25,6 @@ export default function PublicSpaceViewLoading() {
         <div className="skeleton" style={{ width: 82, height: 30 }} />
       </div>
       <div className="sk-grid" aria-hidden="true">
-        <div className="skeleton sk-block" />
         <div className="skeleton sk-block" />
         <div className="skeleton sk-block" />
         <div className="skeleton sk-block" />

@@ -11,3 +11,4 @@ dist/
 supabase/.temp/
 coverage/
 *.tsbuildinfo
+.env*
