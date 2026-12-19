@@ -23,7 +23,7 @@ const METRICS = [
 ];
 
 const PROOF = [
-  { value: "266", label: "tests green", detail: "unit + WASM-Postgres integration" },
+  { value: "281", label: "tests green", detail: "unit + WASM-Postgres integration" },
   { value: "3/3", label: "criteria evidence-verified", detail: "page-anchored quotes, live goal" },
   { value: "≈$0.004", label: "per agent run", detail: "provider-reported usage cost" },
   { value: "2", label: "open models routed by Nexus Auto", detail: "requested model: auto" },
@@ -248,9 +248,6 @@ export default async function HomePage() {
       </section>
 
       <section className="proof">
-        <div className="product-visual-wrap" aria-hidden="false">
-          <ProductVisual />
-        </div>
         <div className="proof-strip" data-testid="proof-strip">
           {PROOF.map((item) => (
             <div className="proof-item" key={item.label}>
@@ -263,6 +260,9 @@ export default async function HomePage() {
         <p className="honest-line">
           Fictional vendor demo — every number is measured from the live deployment.
         </p>
+        <div className="product-visual-wrap" aria-hidden="false">
+          <ProductVisual />
+        </div>
       </section>
 
       <div className="grid">
