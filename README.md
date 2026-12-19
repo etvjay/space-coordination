@@ -152,7 +152,8 @@ it with the Supabase CLI (`supabase db push`) or `psql -f`. Deltas from the refe
 | `GET /api/v1/goals/{goalId}/dossier` | read the assembled dossier (public read) |
 | `POST /api/v1/goals/{goalId}/documents`, `POST /api/v1/documents/{documentId}/extract` | ingest + extract page text |
 | `GET /api/v1/goals/{goalId}/events?after=&limit=` | durable event catch-up |
-| `GET /api/v1/goals/{goalId}/space-view` | Space View projection (public read: topology, requests, tasks, dependencies, three measured metrics) |
+| `GET /api/v1/goals/{goalId}/space-view` | Space View projection (public read: topology, requests, tasks, dependencies, three measured metrics, agent-activity feed with per-execution served model / cost / latency / verification) |
+| `POST /api/v1/goals/{goalId}/demo-run` | **public demo action** (no session): runs one real Nexus Auto execution on the staged demo task, submits the draft and records deterministic verification — never auto-accepts; budget-capped (`SPACECOORD_DEMO_RUN_DAILY_LIMIT`, default 20/24h) with `429 DEMO_RUN_BUDGET_EXCEEDED` past the cap; attributed to the seeded demo owner |
 | `GET /api/health` | process/build status and current mode (no secrets) |
 
 Mutating commands require `Idempotency-Key` (8–128 visible ASCII characters); the same key with
@@ -188,6 +189,15 @@ answers `409 IDEMPOTENCY_KEY_REUSED`. Request bodies are strict: unknown fields 
   `SPACECOORD_DEMO_SESSION_TOKEN` (unset by default): one **shared** demo credential mapping to
   the seeded demo owner, constant-time compare, never logged. Agent principals never
   authenticate through this path (doc 03 §2: workers use scoped execution credentials).
+- The public guest Space View renders a live **agent-activity feed**: one card per execution
+  with the model that served the call (requested model is always `auto` — Nexus Auto routes
+  per call; three distinct open models have served the live goal so far), provider-reported
+  cost and latency, evidence-anchor count and the deterministic verification result. The
+  **Run the agent now** button in that panel is a public, budget-capped demo action: each
+  click performs a real Nexus Auto execution (≈$0.001–0.007), auto-submits the draft version
+  and records verification — acceptance stays human-only. Verified live 2026-12-19: three
+  interactive demo runs (two via the API, one via the public button in the browser), all
+  deterministically verified, none auto-accepted.
 - Migration `002_evidence_candidates.sql` drops the (document_id, page_number) FK so candidate
   evidence with an out-of-range page is stored unvalidated and recorded as a failing
   verification finding (doc 17 §9). Applied to the live database.

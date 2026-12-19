@@ -55,7 +55,7 @@ then the test list if quick.
 > "This is a real seeded evaluation — a fictional vendor, Northstar Data Systems. No login:
 > the guest view is public read-only."
 
-**Screen:** point at the blocked banner, then requests, then tasks.
+**Screen:** point at the blocked banner, then the Agent activity panel.
 
 **Say:**
 > "One required task is blocked by an unresolved dependency — the vendor packet never
@@ -63,12 +63,27 @@ then the test list if quick.
 > downstream task is blocked until it's resolved. That's the coordination layer: requests,
 > dependencies, and a task state machine that refuses illegal transitions.
 >
-> The agent's work went through the full pipeline: a Fireworks-hosted open model produced
-> findings with page-anchored quotes from the uploaded documents; a deterministic checker
-> verified each quote actually appears on the cited page; a human — me — made the acceptance
-> decision. The first run actually FAILED verification: one criterion was uncovered and one
-> quote was paraphrased, so it got sent back for revision instead of being accepted. The
-> second and third runs passed three out of three and were accepted."
+> And here's the agent layer, running live on Fireworks Nexus Auto: every execution shows
+> the model that actually served the call, the latency, the provider-reported cost. Three
+> different open models have served this goal so far — the router picks per call because the
+> app always requests 'auto'."
+
+**Screen:** click "Run the agent now" yourself. Watch the button go pending, then the new
+card appear at the top of the feed (the 2-second polling picks it up).
+
+**Say while it runs (~6 seconds — let it breathe, this is the money shot):**
+> "And this button isn't a canned demo. Clicking it triggers a real Nexus Auto inference
+> call right now — you can see the cost is under a cent, the serving model appears with the
+> result… and the deterministic checker verified five evidence anchors from the document
+> pages. Nothing is auto-accepted: acceptance stays a human decision."
+
+**Screen:** point at the newest card once it lands (model, cost, verification chip).
+
+**Say:**
+> "The first recorded run actually FAILED verification: one criterion was uncovered and one
+> quote was paraphrased, so it went back for revision instead of being accepted. The system
+> keeps that failure on the record — you can still see it in the feed. Runs two and three
+> passed three out of three and were accepted."
 
 **Screen:** switch to the dossier tab. Scroll through executive summary → criteria quotes →
 unresolved → human decisions.
