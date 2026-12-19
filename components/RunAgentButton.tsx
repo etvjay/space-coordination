@@ -110,7 +110,7 @@ export function RunAgentButton({
     phase === "running"
       ? "Running on Nexus Auto…"
       : phase === "done"
-        ? "Run complete — see the newest card below"
+        ? "Run complete — newest execution is at the top of the feed"
         : "Run the agent now";
 
   return (

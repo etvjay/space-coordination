@@ -260,7 +260,7 @@ export default async function HomePage() {
 
         <figure className="pv-frame">
           <div className="pv-bar">
-            <span className="pv-bar-title">live demo · topology</span>
+            <span className="pv-bar-title">topology of the seeded demo</span>
             <span>public · read-only</span>
           </div>
           <ProductVisual />
