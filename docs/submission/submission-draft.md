@@ -49,13 +49,19 @@ Page: ultra-fast-buildathon.fireworks.ai dashboard → Get Nexus Resets → Pre-
 Limits are 120 characters per field; counts below are exact.
 
 - **Project name:** `SpaceCoord`
-- **The problem (118/120, paste as-is):**
+- **The problem (116/120, paste as-is):**
+  `Teams mixing humans and AI agents can't prove who owned what, which handoffs resolved, or if quotes trace to a page.`
+  (Category-level, per docs/product-definitions.md: product category is human-agent coordination and outcome
+  assurance; "Vendor evaluation is the first application, not the product's domain." Uses the schema request
+  state `resolved`; "trace to a page" not "are real", because a valid anchor proves occurrence on the cited
+  page, not that the source is true, per §5.)
+- **The solution (114/120, paste as-is):**
+  `SpaceCoord: human-agent coordination and assurance. Scoped mandates, verbatim quote checks, human-only acceptance.`
+  (Names the frozen product category first. The 120-char limit cannot hold the category label plus "cited pages"
+  and "accepted-work dossier"; the dossier is the payoff if you prefer to spend the characters there:
+  `SpaceCoord: scoped mandates, verbatim quote checks on cited pages, human-only acceptance, accepted-work dossier.` (112))
+- **Alternate problem line if the vendor-evaluation wedge is preferred (118/120):**
   `Vendor reviews mix humans and AI agents. Owners can't prove who owned what, which handoffs resolved, or quote sources.`
-  (Uses the schema's request state `resolved`; does not claim quotes are "real", because a valid anchor proves
-  occurrence on the cited page, not that the source is true, per docs/product-definitions.md §5.)
-- **The solution (117/120, paste as-is):**
-  `SpaceCoord: scoped mandates, verbatim quote checks on cited pages, human-only acceptance, accepted-work-only dossier.`
-  (Dossier basis is accepted versions only and it also lists unresolved items and evidence warnings explicitly.)
 - **Promo consent:** the page states that sharing a take lets HackerSquad and Fireworks use that take and the
   project details for promotional purposes. The participant waiver describes the same permission as separate
   from judging ("They need separate permission to feature your demo, image, voice, likeness or testimonial").
