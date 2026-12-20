@@ -1,0 +1,62 @@
+{
+  "vendor": "Pegasystems Inc.",
+  "document_title": "Data Processing Addendum (Revised: August 2024)",
+  "document_date": "2024-08-01",
+  "document_date_note": "Cover page states 'Revised: August 2024'. The file is served from a 2025-01 path on pega.com; the date recorded here is the date printed on the document.",
+  "pdf_file": "pega-cloud-dpa-2024.pdf",
+  "sha256": "e9acc7ac91d31c60856fd5da7ada0b8ae38b1c3b0f3c8bc68273dd7ddbed3955",
+  "byte_size": 638322,
+  "page_count": 23,
+  "source_url": "https://www.pega.com/sites/default/files/media/documents/2025-01/pega-cloud-data-processing-addendum-1-2025.pdf",
+  "retrieved_at": "2026-12-20T21:42:11Z",
+  "retrieved_by": "direct HTTPS GET from pega.com (no login, public document)",
+  "criteria": [
+    {
+      "id": "subprocessors",
+      "title": "Subprocessor disclosure and change notice",
+      "mandatory": true
+    },
+    {
+      "id": "data_residency",
+      "title": "Data residency options",
+      "mandatory": true
+    },
+    {
+      "id": "breach_notification",
+      "title": "Breach notification timeline",
+      "mandatory": true
+    }
+  ],
+  "verified_quotes": [
+    {
+      "topic": "subprocessors",
+      "page_number": 5,
+      "quote_text": "Pegasystems may \nmake changes to Subprocessors from time to time and Pegasystems shall give prior notice"
+    },
+    {
+      "topic": "residency",
+      "page_number": 6,
+      "quote_text": "Pegasystems offers \ngeographically segmented data residency services specific to its Pega Cloud offering."
+    },
+    {
+      "topic": "residency",
+      "page_number": 6,
+      "quote_text": "if Client selects a regional zone  \nin the applicable region in the applicable Subscription Schedule, then Client Data, including all \nClient Personal Data, will be stored at a deployment region in the applicable region and will not \nbe transferred or accessed from outside of the applicable region"
+    },
+    {
+      "topic": "retention",
+      "page_number": 4,
+      "quote_text": "Retention, return and/or deletion of any Client Data, including Client Personal Data, will be \ngoverned by the terms of the Schedule unless Data Protection Law requires Pegasystems \nto retain a copy of such Client Data."
+    },
+    {
+      "topic": "retention",
+      "page_number": 12,
+      "quote_text": "the data importer shall, at the choice of the \ndata exporter, delete all personal data processed on behalf of the data exporter and certify to the \ndata exporter that it has done so"
+    },
+    {
+      "topic": "incident",
+      "page_number": 13,
+      "quote_text": "The data importer \nshall also notify the data exporter without undue delay after having become aware of the \nbreach."
+    }
+  ]
+}
