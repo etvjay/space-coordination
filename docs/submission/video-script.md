@@ -53,7 +53,8 @@ then the test list if quick.
 
 **Say while the view loads:**
 > "This is a real seeded evaluation — a fictional vendor, Northstar Data Systems. No login:
-> the guest view is public read-only."
+> the guest view is public read-only. And anyone can go from guest to their own workspace at
+> /signup — self-serve, no invite, straight into the owner console."
 
 **Screen:** point at the blocked banner, then the Agent activity panel.
 
