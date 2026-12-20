@@ -25,9 +25,12 @@ import { pad, short, usd } from "../print.mjs";
 const HELP_START = `spacecoord run start — run the agent on a task (one real Fireworks call)
 
 Usage:
-  spacecoord run start --task <taskId> --goal <goalId> [--space <sourceSpaceId>]
+  spacecoord run start --task <taskId> --goal <goalId> [--space <sourceSpaceId>] [--runtime <id>]
 
---space is auto-discovered from the goal's Space View when omitted. The request waits for
+--space is auto-discovered from the goal's Space View when omitted. --runtime picks an
+adapter from \`spacecoord runtimes\` (default fireworks-nexus; an unknown id answers 422
+RUNTIME_UNKNOWN, an unconfigured adapter 501 RUNTIME_NOT_CONFIGURED, and a mandate that
+pins scope_json.allowed_runtimes answers 422 MANDATE_SCOPE_DENIED). The request waits for
 completion (server-side budget: 60s; CLI default timeout 120s). Prints the served model,
 provider-reported cost, duration, draft artifact version id and evidence anchor count.
 
@@ -58,7 +61,7 @@ async function findTaskInSpaceView(ctx, goalId, taskId) {
 }
 
 export const start = {
-  flags: { task: { value: true }, goal: { value: true }, space: { value: true } },
+  flags: { task: { value: true }, goal: { value: true }, space: { value: true }, runtime: { value: true } },
   help: HELP_START,
   async run(ctx, { flags }) {
     const taskId = assertUuid(optionalString(flags, "task") ?? "", "--task (taskId)");
@@ -76,10 +79,11 @@ export const start = {
     ctx.progress(
       "requesting execution — the server runs the Fireworks call inline and returns when it completes…",
     );
+    const runtimeId = optionalString(flags, "runtime");
     const result = await ctx.client.request({
       method: "POST",
       path: `/api/v1/goals/${goalId}/source-spaces/${spaceId}/tasks/${taskId}/executions`,
-      body: {},
+      body: runtimeId === undefined ? {} : { runtime_id: runtimeId },
       idempotent: true,
     });
 
@@ -107,7 +111,7 @@ export const start = {
       `${pad("served model")}${execution.model ?? "?"} (requested: auto — the Nexus router picks per call)`,
       `${pad("cost")}${usd(execution.cost_usd)}`,
       `${pad("duration")}${execution.duration_ms ?? "?"} ms`,
-      `${pad("provider")}${execution.provider ?? "fireworks"} (mode=${execution.execution_mode ?? "?"})`,
+      `${pad("provider")}${execution.provider ?? "fireworks"} · runtime ${execution.runtime_id ?? "?"} (mode=${execution.execution_mode ?? "?"})`,
       `${pad("draft version")}${version.id} (v${version.version_number ?? "?"}, status=${version.status ?? "?"})`,
       `${pad("evidence")}${Array.isArray(data.evidence_ids) ? data.evidence_ids.length : "?"} anchors`,
       `${pad("request_id")}${result.body?.request_id ?? result.requestId}`,

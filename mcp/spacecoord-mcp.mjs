@@ -64,6 +64,40 @@ const TOOLS = [
     path: (a) => `/api/v1/goals/${a.goal_id}/dossier`,
   },
   {
+    name: "get_performance",
+    description:
+      "Read how agents and humans performed on a Goal Space, computed from stored rows only: per agent (scope, mandates, executions, success rate, average duration, provider-reported cost, models and runtimes served, artifacts produced and accepted, acceptance rate, evidence anchors recorded) and per human (roles with scope, commands by type, acceptance decisions). Rates are null when nothing finished yet, never zero for missing data; an acceptance rate is a record of human decisions, not a quality score.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["goal_id"],
+      properties: { goal_id: UUID },
+    },
+    kind: "public",
+    path: (a) => `/api/v1/goals/${a.goal_id}/performance`,
+  },
+  {
+    name: "list_runtimes",
+    description:
+      "List the execution runtime adapters this deployment knows (fireworks-nexus, openai-compatible), whether each is configured, and which is the default. Secret-free. An unconfigured adapter answers 501 RUNTIME_NOT_CONFIGURED when an execution asks for it; there is no silent fallback.",
+    inputSchema: { type: "object", additionalProperties: false, properties: {} },
+    kind: "public",
+    path: () => `/api/v1/runtimes`,
+  },
+  {
+    name: "list_support_assessments",
+    description:
+      "Read the advisory support assessments recorded for an artifact version (newest first): a model-assisted verdict per evidence anchor (supports | partial | contradicts | unclear) with a rationale. Advisory only: stored separately from verification, never changes the deterministic result, never sets acceptance.",
+    inputSchema: {
+      type: "object",
+      additionalProperties: false,
+      required: ["version_id"],
+      properties: { version_id: UUID },
+    },
+    kind: "public",
+    path: (a) => `/api/v1/artifact-versions/${a.version_id}/support-assessments`,
+  },
+  {
     name: "list_events",
     description:
       "Read the append-only domain event log for a Goal Space (who did what, when). Supports catch-up with `since`.",

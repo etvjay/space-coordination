@@ -11,14 +11,21 @@ evidence and acceptance inspectable against a shared outcome.
 > **Live: <https://space-coordination-chi.vercel.app>** — **LIVE mode** since 2026-12-17
 > (`GET /api/health` → `"mode":"live"`): Supabase Postgres (21 tables, RLS on all), private
 > Storage bucket, PDF extraction, Fireworks Nexus Auto (`model: "auto"`).
-> Seeded demo world (fictional "Evaluate Northstar Data Systems"):
-> **<https://space-coordination-chi.vercel.app/view/cd3f029c-4824-4b08-a546-de34de4fa2a4>** —
-> public guest Space View, read-only, no login.
+> Real-document case (**Evaluate Pegasystems Inc. — public DPA**):
+> **<https://space-coordination-chi.vercel.app/view/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02>** —
+> public guest Space View of a Goal Space whose only source document is Pegasystems' own published
+> Data Processing Addendum (Revised August 2024, 23 pages, source URL and sha256 in
+> `demo-fixtures/real-vendor-case.json`). Dossier:
+> **<https://space-coordination-chi.vercel.app/goals/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02/dossier>**,
+> performance: **<https://space-coordination-chi.vercel.app/goals/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02/performance>**.
+> Synthetic fixture world ("Evaluate Northstar Data Systems", used by tests and the earlier demo):
+> **<https://space-coordination-chi.vercel.app/view/cd3f029c-4824-4b08-a546-de34de4fa2a4>**.
 > Mutating routes require a session: a real Supabase Auth access token (JWT verified against
 > Supabase Auth and mapped through `principals.auth_user_id` to an active human with membership
 > roles → capabilities), or the opt-in shared demo credential for the buildathon demo. Mock mode
 > simulates an owner so the full flow can be exercised locally.
-> Re-seed anytime with `scripts/seed-demo-live.ts` (idempotent).
+> Re-seed anytime with `scripts/seed-real-vendor-live.ts` (real document case) or
+> `scripts/seed-demo-live.ts` (synthetic fixture world); both are idempotent.
 
 
 ## The problem
@@ -52,20 +59,27 @@ artifact versions and source-anchored evidence.
 - **Space View**: causal coordination diagnostics from durable events — traces, dependency blocks,
   not a token dashboard.
 
-The MVP demonstrates one Fireworks-backed agent executor (Nexus Auto router via the documented
-inference API, JSON-schema-constrained findings), human contributors, deterministic evidence checks
-and human acceptance, on a fictional vendor-evaluation workflow.
+The MVP demonstrates two execution runtime adapters (`fireworks-nexus`, the Nexus `auto` router
+via the documented inference API, and an `openai-compatible` adapter for any OpenAI Chat
+Completions endpoint), JSON-schema-constrained findings, human contributors, deterministic
+structural and integrity evidence checks, an advisory model-assisted support assessment, goal-level
+performance visibility per agent and per human, and human acceptance — on a vendor-evaluation
+workflow whose case document is a real, publicly published DPA.
 
 ## Repository layout
 
 - `docs/product-spec/` — product thesis, functional spec, architecture, coordination contract.
 - `docs/implementation/` — engineering handoff (16 docs), OpenAPI contract, DB migration draft,
   and the evidence-verified addendum (live API smoke tests, stack decision).
-- `demo-fixtures/` — fictional vendor documents for the demonstration. All vendor content is fictional.
-  `demo-fixtures/pdf/` holds the generated PDFs plus `manifest.json` (page counts, sha256).
+- `demo-fixtures/` — the real-document case (`real-vendor-case.json` + `pdf/pega-cloud-dpa-2024.pdf`,
+  Pegasystems' published DPA, source URL and sha256 recorded) and the synthetic Northstar packet used
+  by tests (`pdf/` also holds `manifest.json` with page counts and sha256).
 - `app/` — Next.js 15 App Router: landing page, Goal / Space View / Events shell, `/api/v1` routes.
 - `lib/` — config (mock/live mode), auth (Supabase session verification + demo credential), zod schemas, API handlers, store seam.
-- `supabase/migrations/` — SQL migrations (`001_initial_schema.sql`, RLS enabled, no client policies).
+- `supabase/migrations/` — SQL migrations: `001_initial_schema.sql` (21 tables, RLS enabled, no client
+  policies), `002_evidence_candidates.sql`, `003_account_security.sql`,
+  `004_runtime_federation_and_evidence_integrity.sql` (`executions.runtime_id`,
+  `documents.document_date`, `document_pages.text_sha256`, `advisory_assessments`).
 - `scripts/` — `build_fixtures.py` (Markdown → PDF) and `verify_fixtures.mjs` (unpdf page checks).
 
 ## Quickstart
@@ -185,9 +199,43 @@ tenant-scoped reads against the real migrations.
   new one signs you out and you sign in again with your password. No refresh-token rotation or
   server-side session revocation list exists yet; `POST /api/v1/auth/password/change` does not
   invalidate tokens already issued.
-- **Tests.** 44 test files, 397 tests (`tests/memberships.pglite.test.ts`,
-  `tests/account-security.pglite.test.ts`, `tests/agent-principal.pglite.test.ts` and
-  `tests/mcp.test.ts` added on 2026-12-20; the suite runs the real migrations through pglite).
+- **Tests.** 49 test files, 425 tests + 2 skipped (`tests/memberships.pglite.test.ts`,
+  `tests/account-security.pglite.test.ts`, `tests/agent-principal.pglite.test.ts`,
+  `tests/mcp.test.ts`, `tests/runtime-adapters.test.ts`, `tests/runtime-federation.pglite.test.ts`,
+  `tests/advisory-and-integrity.pglite.test.ts` and `tests/cli-visibility.test.ts` added on
+  2026-12-20; the suite runs the real migrations through pglite).
+
+### Runtime adapters, evidence integrity and performance (verified live 2026-12-20)
+
+- **Runtime adapters.** `GET /api/v1/runtimes` on production returns `default_runtime: fireworks-nexus`
+  with `fireworks-nexus` configured and `openai-compatible` listed as not configured (its `note`
+  names the missing environment variables). Requesting `openai-compatible` on this deployment answers
+  501 `RUNTIME_NOT_CONFIGURED`; an unknown id answers 422 `RUNTIME_UNKNOWN`; a mandate whose
+  `scope_json.allowed_runtimes` excludes the requested runtime answers 422 `MANDATE_SCOPE_DENIED`
+  before any provider call (`tests/runtime-adapters.test.ts`,
+  `tests/runtime-federation.pglite.test.ts`).
+- **Integrity and freshness in verification.** Each verification run now also emits an
+  `EVIDENCE_INTEGRITY` finding: `page_text` (re-hash every page of every cited document against the
+  sha256 recorded at extraction), `document_bytes` (re-hash stored bytes against the sha256 recorded
+  at upload; `unavailable` when storage is not configured), and `freshness` (`current` / `stale`
+  over 365 days / `undated` from the optional `document_date`). A page-text or byte mismatch fails
+  the run; staleness never does.
+- **Advisory support assessment.** `POST /api/v1/artifact-versions/{versionId}/support-assessments`
+  asks the configured runtime whether each quote supports its criterion, records the verdicts in
+  `advisory_assessments`, and returns `{ assessment, note }`. It never writes `verification_runs`,
+  never changes the deterministic result, and never sets acceptance. `GET` on the same path lists
+  assessments newest first. The review panel has an "Assess support (advisory)" button.
+- **Goal performance.** `GET /api/v1/goals/{goalId}/performance` and the Performance tab report
+  per-agent and per-human rows from stored rows only (scope, executions, success rate, average
+  duration, provider-reported cost, models and runtimes served, artifacts produced/accepted,
+  acceptance rate, evidence anchors; human roles, commands by type, acceptance decisions). Rates are
+  null with no data. Live read on the real-vendor goal: agent 1 completed / 1 failed (the failed run
+  hit `finish_reason=length` at 4500 output tokens before the budget was raised), success rate 0.5,
+  $0.0133, runtime `fireworks-nexus`, acceptance rate 1; human 27 commands, 1 accepted decision.
+- **CLI.** `spacecoord runtimes`, `spacecoord performance --goal <id>`,
+  `spacecoord assess --version <id>`, and `spacecoord run start --runtime <id>`.
+- **MCP.** `get_performance`, `list_runtimes`, `list_support_assessments` (public reads; no new
+  write tool, so the MCP server adds no privilege).
 
 ### MOCK mode — zero env vars, works immediately
 
@@ -248,13 +296,17 @@ it with the Supabase CLI (`supabase db push`) or `psql -f`. Deltas from the refe
 | `POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/mandates` | issue a mandate to an agent principal |
 | `POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/tasks` | create a task |
 | `POST /api/v1/goals/{goalId}/dependencies` | create a dependency (blocks the dependent task when required + pending) |
-| `POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/tasks/{taskId}/executions` | request an agent execution (Fireworks Nexus Auto, model `auto`) |
+| `POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/tasks/{taskId}/executions` | request an agent execution (optional `runtime_id`; default `fireworks-nexus`, model `auto`; mandate `scope_json.allowed_runtimes` may restrict) |
 | `POST /api/v1/coordination-requests` | open a cross-space request |
 | `POST /api/v1/coordination-requests/{requestId}/acknowledge` | acknowledge a request |
 | `POST /api/v1/coordination-requests/{requestId}/respond` | respond with note/artifact (`resolve: true` closes it) |
 | `POST /api/v1/coordination-requests/{requestId}/decline` | decline with reason |
 | `POST /api/v1/artifact-versions/{versionId}/submit` | submit a draft version (immutable afterwards) |
-| `POST /api/v1/artifact-versions/{versionId}/verification-runs` | run the deterministic evidence checks |
+| `POST /api/v1/artifact-versions/{versionId}/verification-runs` | run the deterministic evidence checks (structural + page-text/byte hash integrity + freshness) |
+| `POST /api/v1/artifact-versions/{versionId}/support-assessments` | advisory model-assisted support assessment per evidence anchor (never changes verification, never sets acceptance) |
+| `GET /api/v1/artifact-versions/{versionId}/support-assessments` | read advisory assessments, newest first (public read) |
+| `GET /api/v1/goals/{goalId}/performance` | per-agent and per-human performance computed from stored rows (public read) |
+| `GET /api/v1/runtimes` | execution runtime adapters, whether each is configured, default id (public, secret-free) |
 | `POST /api/v1/artifact-versions/{versionId}/acceptance` | human accept / request revision / reject |
 | `POST /api/v1/tasks/{taskId}/transition` | task state machine (doc 02 §6 edges; guards `TASK_TRANSITION_INVALID` / `TASK_STILL_BLOCKED` / `TASK_NOT_COMPLETABLE`) |
 | `POST /api/v1/goals/{goalId}/dossier` | assemble the decision dossier export from accepted versions only |
@@ -273,7 +325,21 @@ answers `409 IDEMPOTENCY_KEY_REUSED`. Request bodies are strict: unknown fields 
 ### Live demo
 
 - Deployment: <https://space-coordination-chi.vercel.app> (Supabase Postgres + Storage, live mode).
-- Guest Space View (no account): <https://space-coordination-chi.vercel.app/view/cd3f029c-4824-4b08-a546-de34de4fa2a4>.
+- Guest Space View (no account), real-document case:
+  <https://space-coordination-chi.vercel.app/view/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02>; synthetic
+  fixture world: <https://space-coordination-chi.vercel.app/view/cd3f029c-4824-4b08-a546-de34de4fa2a4>.
+- **Real-document chain, run live on production (2026-12-20)**: goal `acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02`
+  holds one document, `pega-cloud-dpa-2024.pdf` (Pegasystems Data Processing Addendum, Revised
+  August 2024, 23 pages, sha256 `e9acc7ac…3955`, document date 2024-08-01). One demo-run execution
+  (`df3d7530-2138-4eed-b604-70c8a826434b`) on `fireworks-nexus` (served
+  `deepseek-v4p1-flash-1214-ultrafast`, requested model `auto`) cost $0.0133 and produced artifact
+  version `51418984-70fc-4005-8ddb-21ee4440bf52` with 8 evidence anchors. Verification run
+  `b23512ec-c451-47e9-ae67-69d3573ce6be` returned `passed` with 23/23 page text hashes verified,
+  the document bytes hash verified, and the document flagged **stale** (871 days old, threshold
+  365). Advisory support assessment `fccba026-f9be-4f09-873a-9e2af06bcab0` returned `mixed` across
+  9 anchors. The demo owner recorded an `accepted` decision (with the stale warning and the mixed
+  advisory named in the reason) and assembled a dossier that lists the stale-document warning in
+  `evidence_warnings`.
 - Seeded world (fictional, labelled): 4 Source Spaces, 3 coordination requests (one open, one
   acknowledged, one resolved), 5 packet PDFs → 11 extracted pages, 4 tasks (one blocked by an
   open request), 1 agent mandate, 28 events before the chain.
@@ -314,7 +380,7 @@ answers `409 IDEMPOTENCY_KEY_REUSED`. Request bodies are strict: unknown fields 
   evidence with an out-of-range page is stored unvalidated and recorded as a failing
   verification finding (doc 17 §9). Applied to the live database.
 
-## Honest limits (pre-build)
+## Honest limits
 
 - Authorization has two layers. Tenant isolation: every command and authenticated read
   resolves its target inside the caller's organization and answers 404 otherwise, backed by
@@ -340,9 +406,39 @@ answers `409 IDEMPOTENCY_KEY_REUSED`. Request bodies are strict: unknown fields 
   distributed limiter.
 - No two-factor authentication, no session revocation list (a signed Supabase JWT stays valid
   until it expires), no SSO/SAML.
-- One execution runtime adapter (Fireworks). No cross-runtime federation, no A2A in MVP.
-- Evidence checks are structural (quote occurs on the cited page) — they do not certify truth,
-  authenticity or legal compliance. The final vendor decision is human-owned.
+- **Execution runtimes.** Two adapters ship in `lib/runtime`: `fireworks-nexus` (default; the Nexus
+  `auto` router) and `openai-compatible` (any OpenAI Chat Completions endpoint, configured with
+  `SPACECOORD_RUNTIME_OPENAI_BASE_URL`, `SPACECOORD_RUNTIME_OPENAI_API_KEY`, optional
+  `SPACECOORD_RUNTIME_OPENAI_MODEL`). Executions record `runtime_id`; a mandate may pin
+  `scope_json.allowed_runtimes` (an execution outside it answers 422 `MANDATE_SCOPE_DENIED` before
+  any provider call); `GET /api/v1/runtimes` lists the adapters and which are configured. **On this
+  deployment only `fireworks-nexus` is configured** (the production env holds no second provider
+  credential), so `openai-compatible` answers 501 `RUNTIME_NOT_CONFIGURED` naming the missing
+  variables — there is no silent fallback. Multi-runtime federation of a single task, cross-runtime
+  routing policies and A2A are not implemented.
+- **Evidence checks are structural and integrity-bound, not truth.** A valid anchor proves the
+  quote occurs verbatim on the cited page, the page exists, the document is authorized, and the
+  stored page text and document bytes still match the sha256 recorded at extraction and upload
+  (`document_pages.text_sha256`, `documents.content_sha256`; a mismatch fails the run). Freshness
+  is reported separately from an optional `document_date` (stale over 365 days, undated when
+  absent) and never fails a run. None of that proves a statement is true, current in operation,
+  authentic beyond the recorded hash, or legally sufficient. A model-assisted **advisory support
+  assessment** (`POST /api/v1/artifact-versions/{versionId}/support-assessments`) records, per
+  anchor, whether the quote appears to support its criterion (`supports | partial | contradicts |
+  unclear`) in `advisory_assessments`; it never changes the deterministic result and never sets
+  acceptance. Pages extracted before migration 004 keep `text_sha256 = null` and are reported as
+  `PAGE_TEXT_HASH_NOT_RECORDED` until re-extracted; document-byte verification requires storage.
+- **The vendor case is a real public document.** The live demo goal evaluates Pegasystems Inc.'s
+  published Data Processing Addendum (Revised August 2024, 23 pages); `demo-fixtures/real-vendor-case.json`
+  records the source URL, retrieval time, byte size and sha256, and `scripts/seed-real-vendor-live.ts`
+  seeds it. The rubric, Goal Space and review tasks are ours; the document and every quote are the
+  vendor's own words. The Northstar Data Systems packet remains a synthetic fixture used by tests.
+  The DPA is dated 2024-08-01, so verification reports it stale and the dossier says so.
+- **Performance figures are records, not scores.** `GET /api/v1/goals/{goalId}/performance` (and the
+  Performance tab) reports per-agent and per-human activity from stored rows: rates are null when
+  nothing finished yet (never 0), cost is the provider-reported `cost_usd`, and an acceptance rate
+  is a count of human decisions, not a quality measure. In mock mode it returns zero activity with
+  `simulated: true`.
 - Not market-validated. The thesis is a hypothesis until target-user discovery says otherwise.
 
 ## After the buildathon

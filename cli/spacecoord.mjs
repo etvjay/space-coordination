@@ -40,6 +40,7 @@ import acceptCmd from "./lib/commands/accept.mjs";
 import dossierCmd from "./lib/commands/dossier.mjs";
 import demoCmd from "./lib/commands/demo.mjs";
 import healthCmd from "./lib/commands/health.mjs";
+import * as visibilityCmd from "./lib/commands/visibility.mjs";
 
 // ---------------------------------------------------------------------------
 // Command registry
@@ -81,6 +82,9 @@ const GROUPS = {
   dossier: { description: "decision dossier (export)", subcommands: { export: dossierCmd } },
   demo: { description: "one-command full-chain smoke on the staged demo task", command: demoCmd },
   health: { description: "deployment status + mode (GET /api/health)", command: healthCmd },
+  runtimes: { description: "execution runtime adapters and which are configured", command: visibilityCmd.runtimes },
+  performance: { description: "how agents and humans performed on a goal", command: visibilityCmd.performance },
+  assess: { description: "advisory support assessment of evidence anchors", command: visibilityCmd.assess },
 };
 
 const ROOT_HELP = `spacecoord — coordination and assurance for human-agent work, from the terminal

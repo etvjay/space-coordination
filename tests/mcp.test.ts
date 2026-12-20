@@ -57,6 +57,18 @@ beforeAll(async () => {
         reply(res, 200, { data: { events: [] } });
         return;
       }
+      if (url === `/api/v1/goals/${GOAL}/performance`) {
+        reply(res, 200, { goal_id: GOAL, backend: "mock", simulated: true, agents: [], humans: [] });
+        return;
+      }
+      if (url === "/api/v1/runtimes") {
+        reply(res, 200, { default_runtime: "fireworks-nexus", runtimes: [] });
+        return;
+      }
+      if (url === `/api/v1/artifact-versions/${GOAL}/support-assessments`) {
+        reply(res, 200, { data: { assessments: [] } });
+        return;
+      }
       if (url === `/api/v1/auth/session`) {
         reply(res, 200, { data: { principal_id: "p1", organization_id: "o1", email_verified: true } });
         return;
@@ -151,11 +163,14 @@ describe("spacecoord-mcp", () => {
       expect(names).toEqual([
         "create_task",
         "get_dossier",
+        "get_performance",
         "get_session",
         "get_space_view",
         "grant_membership",
         "list_events",
         "list_memberships",
+        "list_runtimes",
+        "list_support_assessments",
         "transition_task",
       ]);
       for (const tool of list.result.tools) {
@@ -178,6 +193,21 @@ describe("spacecoord-mcp", () => {
       });
       expect(events.result.isError).toBe(false);
       expect(seen[1]!.url).toBe(`/api/v1/goals/${GOAL}/events?since=2026-12-01T00%3A00%3A00Z&limit=5`);
+
+      const perf = await mcp.request("tools/call", { name: "get_performance", arguments: { goal_id: GOAL } });
+      expect(perf.result.isError).toBe(false);
+      expect(seen[2]!.url).toBe(`/api/v1/goals/${GOAL}/performance`);
+
+      const runtimes = await mcp.request("tools/call", { name: "list_runtimes", arguments: {} });
+      expect(runtimes.result.isError).toBe(false);
+      expect(seen[3]!.url).toBe("/api/v1/runtimes");
+
+      const assessments = await mcp.request("tools/call", {
+        name: "list_support_assessments",
+        arguments: { version_id: GOAL },
+      });
+      expect(assessments.result.isError).toBe(false);
+      expect(seen[4]!.url).toBe(`/api/v1/artifact-versions/${GOAL}/support-assessments`);
     } finally {
       mcp.close();
     }
