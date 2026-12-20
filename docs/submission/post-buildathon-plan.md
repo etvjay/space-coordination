@@ -7,7 +7,9 @@ shippable outcome, a measurable bar, and the gap it closes. Nothing here is clai
 State at the start of the plan (all verified live 2026-12-20, 36/36 checks):
 
 - Live: https://space-coordination-chi.vercel.app (live mode, public guest Space View).
-- 44 test files, 397 tests, CI green on every push.
+- 49 test files, 425 tests, CI green on every push.
+- Two runtime adapters (`fireworks-nexus` default, `openai-compatible`); only
+  `fireworks-nexus` is configured on production today.
 - Self-serve signup, tenant isolation (404 across organizations), per-Source-Space roles with
   no escalation, password reset via one-time recovery codes, email-verification gate.
 
@@ -18,6 +20,7 @@ State at the start of the plan (all verified live 2026-12-20, 36/36 checks):
 | Mail delivery | `RESEND_API_KEY` + a verified `EMAIL_FROM` domain on production; emailed reset links and verification emails send | A stranger signs up, receives the verification email, verifies, and creates a second Goal Space without operator help |
 | Cross-organization invitations | Invite a person who already has an account into an existing Goal Space (an invitation row with its own token, accepted from the console or CLI) | Two accounts from two signups share one Goal Space with different roles; the invited account's session resolves the target organization from the invitation, not from `principals.organization_id` |
 | First design-partner session | One named design partner runs a real vendor evaluation end to end, cold | Written notes: what they did first, where they stalled, what they asked for that does not exist |
+| Second runtime adapter live | Set `SPACECOORD_RUNTIME_OPENAI_BASE_URL` / `_API_KEY` to a second provider on production and run one execution on `openai-compatible` | `GET /api/v1/runtimes` shows it configured; the execution row records `runtime_id: openai-compatible` and the performance view lists it under `runtimes_served`; a mandate with `scope_json.allowed_runtimes: ["fireworks-nexus"]` refuses it with 422 before any provider call |
 
 Gap closed: "email verification needs a mail provider", "a principal belongs to one
 organization", "no signed design partner".
@@ -27,7 +30,7 @@ organization", "no signed design partner".
 | Item | Outcome | Bar |
 |---|---|---|
 | npm-published SDK | `@spacecoord/sdk` on npm — typed client for the public API (auth, goals, spaces, tasks, documents, executions, verification, acceptance, memberships) | A fresh Node project installs it and drives a full chain against production in under 30 lines |
-| MCP server on npm | The stdio server shipped 2026-12-20 (`mcp/spacecoord-mcp.mjs`, 8 tools, writes gated) published as `spacecoord-mcp` with an npx one-liner | `npx spacecoord-mcp` answers `initialize` + `tools/list` from a clean machine; a write tool is refused without `SPACECOORD_TOKEN` and `SPACECOORD_MCP_WRITES=1` |
+| MCP server on npm | The stdio server shipped 2026-12-20 (`mcp/spacecoord-mcp.mjs`, 11 tools, writes gated) published as `spacecoord-mcp` with an npx one-liner | `npx spacecoord-mcp` answers `initialize` + `tools/list` from a clean machine; a write tool is refused without `SPACECOORD_TOKEN` and `SPACECOORD_MCP_WRITES=1` |
 | Public OpenAPI drift check | CI step that compares `docs/implementation/openapi.yaml` paths against the Next.js route table | A new route without an OpenAPI entry fails CI |
 
 Gap closed: "no npm-published SDK" (the MCP server is in the repo and verified; publishing it is the remaining step).

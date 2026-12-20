@@ -31,8 +31,11 @@ be in before it closes.
 - **Coding agent:** Hermes Agent, routed through Fireworks Nexus Auto
 - **Team roster:** [builder name / etvjay — solo]
 - **GitHub repo URL:** https://github.com/etvjay/space-coordination
-- **Live demo URL:** https://space-coordination-chi.vercel.app (guest Space View:
-  /view/cd3f029c-4824-4b08-a546-de34de4fa2a4 — no login)
+- **Live demo URL:** https://space-coordination-chi.vercel.app — real-document case (guest Space
+  View, no login): /view/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02, dossier:
+  /goals/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02/dossier, performance:
+  /goals/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02/performance; synthetic fixture world:
+  /view/cd3f029c-4824-4b08-a546-de34de4fa2a4
 - **Judging-partner contact consent:** tick it yourself in the portal (human action)
 
 ## Project description (paste as-is)
@@ -47,19 +50,29 @@ be in before it closes.
 > independently governed Source Spaces with mandates that scope what each agent may do, which
 > models it may call, and which documents it may read. Agents draft; humans accept. Every
 > draft is versioned and immutable once submitted; a deterministic verifier checks that each
-> evidence quote actually appears on the cited page of the cited document; acceptance is a
-> human-only decision that agents cannot perform. A public Space View shows tasks, requests,
-> dependencies and three measured health metrics in real time, and the decision dossier
-> composes only from accepted versions plus an explicit list of unresolved items — so a
-> stranger can audit the outcome without trusting anyone's summary.
+> evidence quote actually appears on the cited page of the cited document and that the stored
+> page text and document bytes still match the sha256 recorded at extraction and upload (a
+> mismatch fails the run), reports document freshness separately from the date printed on the
+> document (never a failure), and records a model-assisted support assessment as advisory only —
+> stored apart from verification, never changing the result, never setting acceptance.
+> Acceptance is a human-only decision that agents cannot perform. A public Space View shows
+> tasks, requests, dependencies and three measured health metrics in real time; the decision
+> dossier composes only from accepted versions plus an explicit list of unresolved items and
+> evidence warnings; and a Performance view shows how each agent and each human performed on
+> the goal from stored rows only — so a stranger can audit the outcome without trusting
+> anyone's summary.
 >
-> The demo is a full vendor evaluation (fictional "Northstar Data Systems"): five PDFs are
-> ingested and page-extracted, a Fireworks-hosted open model drafts findings with
-> page-anchored evidence through Nexus Auto, deterministic checks verify the anchors, and a
-> human accepts or sends back for revision. The first live run failed verification honestly
-> (an uncovered criterion and a paraphrased quote) and was recorded as revision-requested;
-> the next runs passed 3/3 and were accepted — that failure trail is deliberately left in the
-> demo because the ability to say no is the product.
+> The live demo case evaluates a real, publicly published vendor document: Pegasystems'
+> Data Processing Addendum (Revised August 2024, 23 pages, 638,322 bytes, source URL and sha256
+> recorded in the repo). One agent execution through Nexus Auto (17,156 input / 4,586 output
+> tokens, $0.0133, 4.8 s) produced a draft with eight page-anchored quotes; verification passed
+> with 3/3 criteria covered and 23/23 page-text hashes plus the byte hash re-verified, and it
+> flagged the document stale (dated 2024-08-01, 871 days old); the advisory support assessment
+> came back mixed; a human accepted with the stale warning and the mixed advisory named in the
+> reason; the dossier carries that warning in evidence_warnings. The earlier synthetic fixture
+> world ("Northstar Data Systems") stays in the repo for tests and keeps its honest failure
+> trail: the first run failed verification (an uncovered criterion and a paraphrased quote) and
+> was recorded as revision-requested — the ability to say no is the product.
 >
 > Anyone can create an account self-serve at /signup (real Supabase Auth user plus a personal
 > workspace, eight one-time recovery codes shown once, verified live); a brand-new account ran
@@ -71,20 +84,24 @@ be in before it closes.
 > agent, review the draft: submit → verify → accept → assemble the dossier, grant
 > per-Source-Space roles, recover a password with a recovery code), or fully headless through
 > the zero-dependency `spacecoord` CLI (auth incl. forgot/reset/verify, member
-> list/grant/revoke, agent create, goal, space, document, task, run, verify, accept, dossier export,
-> one-command demo) with --json envelopes, idempotency keys and clean exit codes, or from an
-> agent host through the bundled MCP server (`mcp/spacecoord-mcp.mjs`: 8 tools, read-only by
-> default, writes gated behind an explicit opt-in, no acceptance tool) — all over the same
+> list/grant/revoke, agent create, goal, space, document, task, run [--runtime], runtimes,
+> performance, assess, verify, accept, dossier export, one-command demo) with --json envelopes,
+> idempotency keys and clean exit codes, or from an agent host through the bundled MCP server
+> (`mcp/spacecoord-mcp.mjs`: 11 tools, read-only by default, writes gated behind an explicit
+> opt-in, no acceptance tool) — all over the same
 > public API the app itself uses. Authorization has two layers: tenant isolation (another
 > organization's ids answer 404) and per-Source-Space membership roles inside an organization
 > (a member scoped to one Source Space is refused in a sibling space, cannot grant a role
 > above its own, and loses access on its next command after revocation — verified live).
 >
 > Stack: Next.js 15, Postgres (Supabase) with schema-level invariants and triggers, no ORM,
-> Supabase Auth sessions with role-scoped capabilities, Fireworks Nexus Auto for all model
-> calls. Public repo with 44 test files and 397 tests, CI green on every push, honest-limits
-> sections in the README (including the one thing that needs a mail provider: emailed reset
-> and verification links; password reset works today with one-time recovery codes).
+> Supabase Auth sessions with role-scoped capabilities, a runtime adapter registry with two
+> adapters — `fireworks-nexus` (default, Nexus Auto) and `openai-compatible` (any OpenAI Chat
+> Completions endpoint; unconfigured on this deployment, answering 501 RUNTIME_NOT_CONFIGURED
+> rather than silently falling back); executions record which runtime served them and a mandate
+> may restrict the allowed runtimes. Public repo with 49 test files and 425 tests, CI green on
+> every push, honest-limits sections in the README (including what needs a mail provider and a
+> second provider credential).
 >
 > Pricing hypothesis (proposed, to confirm with the first design partners — not validated):
 > self-host is free under MIT; the hosted Team tier is $99 per organization per month (up to 5
@@ -94,7 +111,8 @@ be in before it closes.
 > weekly feedback and a written case study. The four-week plan to get there — mail provider,
 > cross-org invitations, npm SDK and MCP server, independent review, pricing pilot — is
 > published at `docs/submission/post-buildathon-plan.md`. Built with an AI coding crew (Hermes Agent through Nexus Auto) with human review of
-> every commit; all demo data is fictional and labelled.
+> every commit; the live case document is Pegasystems' own published DPA and the synthetic
+> Northstar fixture is labelled as fictional.
 
 ## Rubric alignment (Indie track: User value 40 / Technical 30 / Presentation 25 / Documentation 5)
 
@@ -109,6 +127,7 @@ document. The benefit, with measured parts and assumed parts separated:
 | Time | 2.2–7.1 s per execution | 20–40 min of analyst time to locate the same verbatim quotes (≈3–5 min/page, no interruptions) — **assumption** |
 | Cost of that step | under a cent | $20–$40 at a $60/h loaded rate — **assumption** |
 | Output | 3/3 required criteria covered with verbatim page-anchored quotes (evidence completeness 3/3) | same quotes, hand-copied |
+| Real document | Pegasystems DPA, 23 pages: one execution 17,156 in / 4,586 out tokens, $0.0133, 4.8 s; 23/23 page hashes + byte hash verified; document flagged stale (871 days) and the warning carried into the dossier | an analyst reading 23 pages against a 5-criterion rubric — **assumption**, hours |
 
 What changes for the user: the analyst stops searching and starts deciding (accept or reject
 with the quote, document and page in front of them). What adoption costs: a browser and a
@@ -117,10 +136,13 @@ for runtime inference. Adoption barriers we name rather than hide: a team has to
 acceptance ritual into a Goal Space; mail-based verification needs a provider key; a principal
 belongs to one organization.
 
-**Technical execution (30%).** Working end to end on production: 44 test files / 397 tests,
-CI green, real Postgres migrations tested in PGlite, immutable submitted versions and
-append-only events enforced by triggers, deterministic evidence checks (a quote must occur
-verbatim on the cited page), tenant isolation at the store boundary (404 across
+**Technical execution (30%).** Working end to end on production: 49 test files / 425 tests,
+CI green, real Postgres migrations tested in PGlite (through migration 004), immutable
+submitted versions and append-only events enforced by triggers, deterministic evidence checks
+(a quote must occur verbatim on the cited page) plus page-text and document-byte hash integrity
+and freshness reporting, an advisory support assessment that never alters verification or
+acceptance, two execution runtime adapters with mandate-scoped runtime restrictions, per-agent
+and per-human performance from stored rows, tenant isolation at the store boundary (404 across
 organizations), per-Source-Space roles with no escalation, an honest mock mode that refuses
 to fake a model call (`MOCK_UNSUPPORTED`). Failure cases and limits are written down in the
 README honest-limits section and `docs/REPRODUCE.md` §6. Evidence: `docs/implementation/`.
@@ -132,7 +154,7 @@ and model option, a real run on screen, "My favorite feature about Fireworks Nex
 
 **Documentation (5%).** `docs/REPRODUCE.md` (fresh-clone outputs, mock and live mode, model
 and configuration details, how to reproduce each reported number), `README.md` quickstart,
-`docs/implementation/openapi.yaml` (32 paths), `docs/cli.md`, `docs/mcp.md`, and the
+`docs/implementation/openapi.yaml` (36 paths), `docs/cli.md`, `docs/mcp.md`, and the
 `docs/implementation/P0-STATUS-*.md` close-outs with commit ids.
 
 **Required for both tracks.** Proof of Nexus use: `docs/submission/nexus-proof.md` (Analytics

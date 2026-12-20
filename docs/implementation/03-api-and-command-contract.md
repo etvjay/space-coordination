@@ -395,3 +395,91 @@ version `66548508-45ac-4171-afa3-69196affeb0d` (0 evidence anchors on a 2-page s
 decision dossier** v1 (`spacecoord.dossier.v1`, accepted version + human decision +
 verification runs). The CLI path created agent `45e36d79-c5e8-40f0-9dde-356eb274fd80` against
 the same goal.
+
+
+## 12. Runtime adapters, evidence integrity, advisory assessment, performance (2026-12-20)
+
+### 12.1 Execution runtimes
+
+- `lib/runtime` defines `ExecutionRuntime { id, provider, label, model, baseUrl, chat }`.
+  Adapters: `fireworks-nexus` (default; Nexus `auto` router, `lib/runtime/fireworks-nexus.ts`)
+  and `openai-compatible` (`lib/runtime/openai-compatible.ts`; env
+  `SPACECOORD_RUNTIME_OPENAI_BASE_URL`, `SPACECOORD_RUNTIME_OPENAI_API_KEY`, optional
+  `SPACECOORD_RUNTIME_OPENAI_MODEL`). `SPACECOORD_RUNTIME` picks the default id.
+- `POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/tasks/{taskId}/executions` body is
+  now optional: `{ "runtime_id"?: "fireworks-nexus" | "openai-compatible" }` (strict, no other
+  keys). `executions.runtime_id` (migration 004) records the adapter that served the run;
+  `provider` records the provider.
+- Errors, all before any provider call and with no silent fallback: `422 RUNTIME_UNKNOWN`
+  (unknown id), `501 RUNTIME_NOT_CONFIGURED` (adapter not configured; `details.missing` names
+  the env vars), `422 MANDATE_SCOPE_DENIED` (the task's mandate pins
+  `scope_json.allowed_runtimes` and the requested runtime is not in it).
+- `GET /api/v1/runtimes` (public, no secrets): `{ default_runtime, runtimes: [{ id, provider,
+  label, model, configured, is_default, note }] }`. Live on production: `fireworks-nexus`
+  configured and default; `openai-compatible` `configured: false` with a note naming the env
+  vars.
+- CLI: `spacecoord runtimes`, `spacecoord run start --runtime <id>`. MCP: `list_runtimes`.
+
+### 12.2 Evidence integrity and freshness
+
+- Extraction records `document_pages.text_sha256` (64 hex, check constraint). Upload records
+  `documents.content_sha256`. Legacy pages keep `text_sha256 = null` and are reported as
+  `PAGE_TEXT_HASH_NOT_RECORDED` — never back-filled.
+- Every verification run emits the `EVIDENCE_INTEGRITY` finding: `page_text` (re-hash every
+  page of every cited document; mismatch → failed check), `document_bytes` (re-hash stored
+  bytes; `unavailable` when storage is not configured), `freshness` (`current` / `stale` over
+  365 days / `undated` from the optional `documents.document_date`; never fails a run).
+  `documents.document_date` is the date printed on the document and is set at upload or by the
+  seed script; it is never inferred.
+- The dossier carries a stale/undated document as an entry in `content.evidence_warnings`
+  (rendered on the public dossier page as "Evidence warnings: N").
+
+### 12.3 Advisory support assessment
+
+- `POST /api/v1/artifact-versions/{versionId}/support-assessments` (operation
+  `support_assessment.run`, capability `verification.run`, idempotency key required, body `{}` or
+  empty). Calls the resolved runtime
+  once with the evidence rows and the criteria and asks, per anchor, `supports | partial |
+  contradicts | unclear` plus a one-sentence rationale and an overall `summary`
+  (`supported | mixed | unsupported | unclear | no_evidence`). Stored in `advisory_assessments`
+  (migration 004). A version with no evidence rows records `no_evidence` without a model call.
+  Truncated or schema-invalid model output → `502 SUPPORT_ASSESSMENT_OUTPUT_INVALID`, nothing
+  recorded. It never writes `verification_runs`, never changes the deterministic result, never
+  sets acceptance; the response carries `note` and `sets_acceptance: false` is fixed.
+- `GET /api/v1/artifact-versions/{versionId}/support-assessments` (public read): newest first,
+  `data.assessments`, `data.sets_acceptance: false`.
+- CLI: `spacecoord assess --version <id>`. MCP: `list_support_assessments`. Console: review
+  panel button "Assess support (advisory)".
+
+### 12.4 Goal performance
+
+- `GET /api/v1/goals/{goalId}/performance` (public read). `lib/performance/aggregate.ts`
+  computes from stored rows only. Per agent: `principal_id`, `display_name`, `scope`
+  (`source_space_ids`, `source_space_names`, `mandates_total`, `mandates_active`), `executions`
+  (`total`, `completed`, `failed`, `success_rate`, `avg_duration_ms`, `total_cost_usd`,
+  `total_input_tokens`, `total_output_tokens`, `models_served`, `runtimes_served`),
+  `artifacts` (`versions_produced`, `accepted`, `revision_requested`, `rejected`,
+  `pending_review`, `acceptance_rate`), `evidence_anchors_recorded`, `last_active_at`. Per
+  human: `principal_id`, `display_name`, `roles` (`role`, `scope` goal|source_space,
+  `source_space_id`, `source_space_name`, `status`), `commands` (`total`, `by_type`),
+  `acceptance_decisions` (`accepted`, `revision_requested`, `rejected`, `total`),
+  `verifications_run`, `documents_uploaded`, `last_active_at`. Top level also carries
+  `totals` (`executions`, `total_cost_usd`, `artifact_versions`, `accepted_versions`),
+  `generated_at`, `backend`, `simulated`, `note`. `success_rate` = completed / (completed +
+  failed + timed_out + canceled); `acceptance_rate` = accepted / (accepted +
+  revision_requested + rejected); both `null` when the denominator is 0. Cost is
+  provider-reported `cost_usd` only. Mock mode returns zeros with `simulated: true`.
+- Page `/goals/{goalId}/performance` + Goal Space tab "Performance". CLI: `spacecoord
+  performance --goal <id>`. MCP: `get_performance`.
+
+### 12.5 Live chain (production, 2026-12-20, real Pegasystems DPA)
+
+Execution `df3d7530-2138-4eed-b604-70c8a826434b` (fireworks-nexus, 17,156 in / 4,586 out,
+$0.0133125, 4,802 ms) → version `51418984-70fc-4005-8ddb-21ee4440bf52` → verification
+`b23512ec-c451-47e9-ae67-69d3573ce6be` `passed` (3/3 criteria, 8 anchors, 23/23 page hashes +
+bytes verified, stale 871 days) → advisory `fccba026-f9be-4f09-873a-9e2af06bcab0` `mixed` (9
+anchors) → acceptance `102f108e-6e84-4161-8811-f8da7ce3ce92` `accepted` → dossier artifact
+`5a326824-6b4e-48e7-b80d-2a6ac5040714` / version `dae5054b-18bc-42ac-867f-95a711452cb1`
+(`evidence_warnings`: 1). Failed run `39e5256c-72bb-4426-aafb-afd31d0d01c1` (truncated at the
+old 4,500-token budget) stays in the ledger; the performance view reports 2 executions, success
+rate 0.5.

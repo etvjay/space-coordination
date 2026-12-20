@@ -110,8 +110,12 @@ Space View `note` field; the numbers are computed from Postgres rows, not hand-e
 
 - `docs/implementation/P0-STATUS-2026-12-18.md` — the three close-outs (2026-12-18, 2026-12-20
   account security, 2026-12-20 MCP) with commit ids and live results.
+- `docs/implementation/P0-STATUS-2026-12-20.md` — pass 4: the three honest limits closed
+  (runtime registry, integrity/freshness/advisory, real Pegasystems DPA case), goal performance
+  view, the live chain with ids, and the test-isolation fix.
 - `docs/implementation/scorecard-submission-2026-12-20.json` — the self-scored card
-  (`scorecard.py`), 61/78 = 78.2%, gate FIX-FIRST until the video exists and the form is filed.
+  (13 axes scored 0-3), 31/39 = 79.5%, gate FIX-FIRST until the video exists and the form is
+  filed.
 - `docs/submission/submission-draft.md` — the portal fields and the pricing hypothesis.
 - `docs/mcp.md` — the MCP server (11 tools, read-only by default; added `get_performance`,
   `list_runtimes`, `list_support_assessments`).

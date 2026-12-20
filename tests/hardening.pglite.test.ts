@@ -57,6 +57,7 @@ import {
 
 const LIVE_ENV: Record<string, string> = {
   NEXT_PUBLIC_SUPABASE_URL: "https://supabase.test",
+  SUPABASE_STORAGE_BUCKET: "",
   NEXT_PUBLIC_SUPABASE_ANON_KEY: "anon-test-key",
   SUPABASE_SERVICE_ROLE_KEY: "service-role-test-key",
   FIREWORKS_API_KEY: "fireworks-test-key",
