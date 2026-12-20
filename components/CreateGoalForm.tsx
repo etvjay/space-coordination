@@ -9,8 +9,8 @@ import { sessionAuthHeaders, useSession } from "@/components/session";
 
 const DEFAULT_TITLE = "Evaluate Northstar Data Systems";
 const DEFAULT_OBJECTIVE =
-  "Prepare an evidence-backed vendor assessment for the stated business use, using only the supplied fictional vendor packet.";
-const DEFAULT_CONSTRAINTS = "Use only the supplied fictional vendor packet.";
+  "Prepare an evidence-backed vendor assessment for the stated business use, using only the documents supplied to this Goal Space.";
+const DEFAULT_CONSTRAINTS = "Use only the documents supplied to this Goal Space.";
 const DEFAULT_CRITERIA = `retention_deletion | Retention period and post-termination deletion | true
 subprocessors | Subprocessor disclosure and change notification | true
 data_residency | Documented storage/processing region | true
@@ -208,7 +208,7 @@ export function CreateGoalForm() {
         required
       />
       <p className="small muted">
-        Prefilled with the fictional demonstration criteria from
+        Prefilled with the demonstration criteria from
         docs/implementation/06-demo-workflow-and-fixtures.md §4. They are evaluation criteria, not
         certifications — edit or replace them.
       </p>

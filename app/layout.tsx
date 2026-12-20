@@ -55,9 +55,11 @@ export default function RootLayout({ children }: { children: ReactNode }) {
         <VerificationBanner />
         <main className="shell">{children}</main>
         <footer className="site-footer">
-          SpaceCoord buildathon scaffold. Vendor material in this repository is fictional
-          demonstration material and is labelled as such. Evidence checks are structural — they do
-          not certify truth, authenticity or compliance.
+          SpaceCoord buildathon scaffold. The live demo case evaluates Pegasystems&apos; publicly
+          published Data Processing Addendum (Revised August 2024); synthetic Northstar fixtures are
+          labelled as fictional. Evidence checks are structural and integrity-bound: a quote occurs
+          on the cited page and stored page text and bytes still match their recorded hashes. They
+          do not certify truth, current practice, or compliance. Acceptance is human-owned.
         </footer>
       </body>
     </html>

@@ -246,8 +246,12 @@ export default async function HomePage() {
           <p className="cta-note">
             {demo ? (
               <>
-                public, read-only, no account · seeded fictional vendor evaluation: {demo.spaces}{" "}
-                source spaces · {demo.requests} coordination requests · {demo.documents} documents
+                public, read-only, no account · seeded synthetic fixture world (Northstar Data
+                Systems): {demo.spaces} source spaces · {demo.requests} coordination requests ·{" "}
+                {demo.documents} documents · real-document case:{" "}
+                <Link href="/view/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02">
+                  Pegasystems public DPA
+                </Link>
               </>
             ) : (
               <>
@@ -425,14 +429,23 @@ export default async function HomePage() {
         </div>
         <ul className="small muted">
           <li>
-            One execution runtime adapter is planned (Fireworks). No cross-runtime federation in the
-            MVP.
+            Two execution runtime adapters ship (fireworks-nexus, openai-compatible); this deployment
+            configures only fireworks-nexus, so openai-compatible answers 501 RUNTIME_NOT_CONFIGURED
+            until a second provider credential is set. No federation of one task across runtimes.
           </li>
           <li>
-            Evidence checks are structural: a quote occurs on the cited page. They do not prove the
-            statement is true, current, authentic or legally sufficient.
+            Evidence checks are structural and integrity-bound: a quote occurs on the cited page and
+            stored page text and bytes still match their recorded hashes; freshness is reported from
+            the document date. They do not prove the statement is true, current in operation,
+            authentic beyond the hash, or legally sufficient. The model-assisted support assessment
+            is advisory, recorded separately, and never sets acceptance.
           </li>
-          <li>The vendor evaluation case is fictional demonstration material.</li>
+          <li>
+            The demo case evaluates Pegasystems&apos; publicly published Data Processing Addendum
+            (Revised August 2024, 23 pages); the vendor&apos;s document and quotes are its own words,
+            the rubric and Goal Space are ours. The Northstar Data Systems packet is a synthetic
+            fixture used by tests.
+          </li>
         </ul>
       </section>
     </div>
