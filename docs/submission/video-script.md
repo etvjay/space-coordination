@@ -38,7 +38,7 @@ then the test list if quick.
 **Say:**
 > "I built this with an AI coding crew: Hermes Agent, routed through Fireworks Nexus Auto,
 > was my build-time pair — it planned the schema, wrote the store, the API, and the tests
-> with me reviewing every commit. The repo is public: 39 test files, 373 tests, CI green on
+> with me reviewing every commit. The repo is public: 42 test files, 389 tests, CI green on
 > every push, and the app's own runtime inference ALSO goes through Nexus Auto, server-side,
 > open-weight models only.
 >
@@ -54,7 +54,8 @@ then the test list if quick.
 **Say while the view loads:**
 > "This is a real seeded evaluation — a fictional vendor, Northstar Data Systems. No login:
 > the guest view is public read-only. And anyone can go from guest to their own workspace at
-> /signup — self-serve, no invite, straight into the owner console."
+> /signup — self-serve, no invite, straight into the owner console. A new account gets eight
+> one-time recovery codes, so a forgotten password is recoverable without email."
 
 **Screen:** point at the blocked banner, then the Agent activity panel.
 

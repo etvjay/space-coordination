@@ -3,7 +3,7 @@
  "product": "space-coordination",
  "tier": "track",
  "gate": "submission",
- "hard_rules_clear": true,
+ "hard_rules_clear": false,
  "waivers": [],
  "axes": {
   "1_venue_fit": {
@@ -23,13 +23,13 @@
   },
   "4_mechanism": {
    "score": 3,
-   "evidence": "Live end-to-end and differentiating: immutable submitted versions + human-only acceptance + append-only events enforced by Postgres triggers (15/15 trigger tests); deterministic source-anchored evidence checks (quote must occur verbatim on the cited page); decision dossier composes ONLY from accepted versions + explicit unresolved items (assembled live 2026-12-18, 3/3 criteria supported); task state machine with guards; measured $0.0039-$0.0065 per execution through Nexus Auto; the v1-failed-honestly trail (revision_requested) is left in the demo.",
+   "evidence": "Live end-to-end and differentiating: immutable submitted versions + human-only acceptance + append-only events enforced by Postgres triggers (15/15 trigger tests); deterministic source-anchored evidence checks (quote must occur verbatim on the cited page); decision dossier composes ONLY from accepted versions + explicit unresolved items (assembled live 2026-12-18, 3/3 criteria supported); task state machine with guards; per-Source-Space membership roles read on every command (403 out of scope, 404 cross-tenant, no role escalation, last owner protected — verified live); measured $0.0039-$0.0065 per execution through Nexus Auto; the v1-failed-honestly trail (revision_requested) is left in the demo.",
    "gaps": "Verification is structural (by design, disclosed)."
   },
   "5_business_model": {
-   "score": 2,
-   "evidence": "No fees today, stated plainly in README; MIT licence file added (LICENSE) — buildathon entry, not a business yet.",
-   "gaps": "No pricing line for a productized tier (honest: not attempted)."
+   "score": 3,
+   "evidence": "Pricing hypothesis written into the submission draft, labelled proposed and not validated: free self-host under MIT; hosted Team tier $99/organization/month (5 members, 10 active Goal Spaces, per-Space roles, audit trail) with model executions passed through at provider cost + 20% platform fee; Scale adds SSO and retention on a usage contract; design-partner pilots free 90 days for weekly feedback + a written case study. Cost side measured: $0.0039-$0.0065 per execution (Nexus usage rows), so gross margin on a Team tier is not model-cost bound. Week 4 of docs/submission/post-buildathon-plan.md converts it to one paid pilot or LOI.",
+   "gaps": "No paying customer yet (pre-launch, labelled)."
   },
   "6_narrative": {
    "score": 2,
@@ -43,23 +43,23 @@
   },
   "8_onboarding": {
    "score": 3,
-   "evidence": "Guest value before identity: public read-only guest view in one click from the landing CTA, no account; decision dossier also public read. Member path now self-serve and verified live 2026-12-20: /signup creates a real Supabase Auth account + personal workspace (201), bootstrap capability goal.create, first Goal Space grants owner membership; /signin + owner console drive the lifecycle; spacecoord auth signup/login CLI for headless use; cross-tenant attempts answer 404 (tenant-isolation suite + live probe).",
-   "gaps": "No password reset or email verification (signup pre-confirms; deployment sends no mail, disclosed in README honest limits)."
+   "evidence": "Guest value before identity: public read-only guest view in one click from the landing CTA, no account; decision dossier also public read. Member path self-serve and verified live 2026-12-20: /signup creates a real Supabase Auth account + personal workspace (201), shows eight one-time recovery codes once, bootstrap capability goal.create, first Goal Space grants owner membership; /signin + owner console drive the lifecycle; /forgot-password and /reset-password (reset link or recovery code) and /verify-email pages live; console verification banner; spacecoord auth signup/login/forgot-password/reset-password/verify-email and member list/grant/revoke CLI for headless use; cross-tenant attempts answer 404 (tenant-isolation suite + live probe); per-Source-Space roles enforced with no escalation (36/36 live checks).",
+   "gaps": "Email verification cannot complete on this deployment until a mail provider is set (RESEND_API_KEY; password reset still works via one-time recovery codes). A principal belongs to one organization (no cross-org invitations). Both disclosed in README honest limits."
   },
   "9_engineering": {
    "score": 3,
-   "evidence": "Public repo github.com/etvjay/space-coordination: 39 test files / 373 tests green (2 skipped), tsc clean, build 35 routes, CI green on GitHub Actions on every push (runs 50663074669, 50663644785); schema invariants + triggers tested against the real migration (PGlite); tenant isolation at the store boundary (18 command surfaces + read scoping, tests/tenant-isolation.pglite.test.ts); execution idempotency regression-tested across process restarts; honest-limits sections in README + docs; fresh-clone quickstart in README.",
+   "evidence": "Public repo github.com/etvjay/space-coordination: 42 test files / 389 tests green (2 skipped), tsc clean, build 42 routes, CI green on GitHub Actions on every push; schema invariants + triggers tested against the real migrations (PGlite, migration 003 account security); tenant isolation at the store boundary (18 command surfaces + read scoping, tests/tenant-isolation.pglite.test.ts); per-Source-Space authorization (tests/space-authorization.pglite.test.ts, tests/memberships.pglite.test.ts); account security (tests/account-security.pglite.test.ts: verification gate, single-use tokens, recovery codes, handlers); execution idempotency regression-tested across process restarts; honest-limits sections in README + docs; fresh-clone quickstart in README.",
    "gaps": "No external audit (honest)."
   },
   "10_proof_trust": {
    "score": 3,
-   "evidence": "Measured numbers with sources: $0.0039-$0.0065 per execution (execution rows, Nexus usage), 2.2-6.4s model latency, acknowledgement latency 29850.755s n=2, blocked duration measured, evidence completeness 3/3 n=3 (DB + public Space View); failed-verification trail kept (v1 revision_requested); honest-limits labelled everywhere (verification is structural; demo data fictional; mock states labelled simulated).",
+   "evidence": "Measured numbers with sources: $0.0039-$0.0065 per execution (execution rows, Nexus usage), 2.2-6.4s model latency, acknowledgement latency 29850.755s n=2, blocked duration measured, evidence completeness 3/3 n=3 (DB + public Space View); account security + per-Space roles verified live 2026-12-20 (36/36 checks: verification gate 403 EMAIL_VERIFICATION_REQUIRED, recovery-code reset kills the old password and is single-use, change-password rejects the wrong current password, space_lead refused in a sibling space, role escalation refused, revocation immediate, cross-tenant 404); failed-verification trail kept (v1 revision_requested); honest-limits labelled everywhere.",
    "gaps": "No external users yet (pre-launch, labelled)."
   },
   "11_distribution": {
    "score": 2,
-   "evidence": "Machine channels: public REST API with OpenAPI spec (docs/implementation/openapi.yaml) + zero-dependency spacecoord CLI over the same routes (auth signup/login, goal, space, document, task, run, verify, accept, dossier, demo; --json envelopes, idempotency keys, clean exit codes; docs/cli.md); human channel: GitHub repo public + video for the buildathon audience.",
-   "gaps": "No X/product post yet; no MCP server or npm-published SDK (P1)."
+   "evidence": "Machine channels: public REST API with OpenAPI spec (docs/implementation/openapi.yaml, 32 paths incl. auth recovery + memberships) + zero-dependency spacecoord CLI over the same routes (auth signup/login/forgot-password/reset-password/verify-email, member list/grant/revoke, goal, space, document, task, run, verify, accept, dossier, demo; --json envelopes, idempotency keys, clean exit codes; docs/cli.md); human channel: GitHub repo public + video for the buildathon audience.",
+   "gaps": "No X/product post yet (owner action); no MCP server or npm-published SDK yet (week 2 of the post-buildathon plan)."
   },
   "12_packaging": {
    "score": 1,
@@ -67,9 +67,11 @@
    "gaps": "VIDEO NOT YET RECORDED (human speaker required, recorded inside HackerSquad); submission not filed. Hard rule: submission surface incomplete = 0 at filing time until recorded + submitted."
   },
   "13_momentum": {
-   "score": 2,
-   "evidence": "Still shipping through the window: self-serve signup (a879588) and tenant isolation (831f7ec) landed and verified live 2026-12-20; labels true on every surface; live site reflects the latest code (aliased production deployment).",
-   "gaps": "No post-buildathon shipping plan published yet."
+   "score": 3,
+   "evidence": "Still shipping through the window: self-serve signup (a879588), tenant isolation (831f7ec), per-Source-Space roles + membership management + recovery codes + email verification (131bdc8 and the throttle follow-up) all landed and verified live 2026-12-20 (36/36 checks); post-buildathon shipping plan published at docs/submission/post-buildathon-plan.md with a weekly bar per item, linked from README; labels true on every surface; live site reflects the latest code.",
+   "gaps": "None material."
   }
- }
+ },
+ "updated": "2026-12-20T20:25:00Z",
+ "hard_rules_note": "Hard rule NOT yet clear: the 4-beat video is not recorded and the Builder Portal submission is not filed (axis 12 gap). Everything the build side can close is closed; the arithmetic is 59/78 = 75.6% and the gate stays FIX-FIRST until the video exists and the form is submitted."
 }

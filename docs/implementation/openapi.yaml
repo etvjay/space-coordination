@@ -2454,3 +2454,198 @@ paths:
                         event_seq: 41
                         event_type: execution.failed
                 request_id: 0f1e2d3c-4b5a-4968-8776-655443322110
+  /auth/password/forgot:
+    post:
+      summary: Request a password reset link
+      description: >-
+        Always answers 202 for a well-formed address (it never confirms whether an account
+        exists). When RESEND_API_KEY is configured and the address belongs to an account with a
+        password credential, a single-use reset link (30 minute TTL, sha256 at rest) is emailed.
+        email_delivery_configured reports whether this deployment can send mail at all; without
+        a provider the user resets with a one-time recovery code instead. Per-IP throttle
+        10/15 min per instance (429 ACCOUNT_RATE_LIMITED).
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email]
+              properties:
+                email: { type: string, format: email }
+      responses:
+        '202':
+          description: "accepted: true, email_delivery_configured: boolean"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '400': { description: "INVALID_JSON | EMPTY_BODY | VALIDATION_FAILED" }
+        '429': { description: "ACCOUNT_RATE_LIMITED" }
+        '501': { description: "ACCOUNT_MOCK_UNSUPPORTED | BACKEND_NOT_CONFIGURED" }
+  /auth/password/reset:
+    post:
+      summary: Set a new password with a reset token or a recovery code
+      description: >-
+        Body is either {token, password} (the emailed link) or {email, recovery_code, password}
+        (one of the one-time XXXXX-XXXXX codes shown at signup). The secret is consumed
+        atomically — used, unknown or expired secrets answer 400 (AUTH_TOKEN_INVALID /
+        RECOVERY_CODE_INVALID). The Supabase Auth password is updated through the admin API.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [password]
+              properties:
+                token: { type: string }
+                email: { type: string, format: email }
+                recovery_code: { type: string }
+                password: { type: string, minLength: 8, maxLength: 200 }
+      responses:
+        '200':
+          description: "reset: true, method: token | recovery_code"
+        '400': { description: "VALIDATION_FAILED | AUTH_TOKEN_INVALID | RECOVERY_CODE_INVALID" }
+        '409': { description: "AUTH_TOKEN_INVALID — the account has no password credential" }
+        '429': { description: "ACCOUNT_RATE_LIMITED" }
+        '502': { description: "PASSWORD_UPDATE_FAILED" }
+  /auth/password/change:
+    post:
+      summary: Change the signed-in account's password
+      description: Requires a session and the current password (verified with the Supabase password grant). Wrong current password → 403 CURRENT_PASSWORD_INVALID.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string }
+                new_password: { type: string, minLength: 8, maxLength: 200 }
+      responses:
+        '200': { description: "changed: true" }
+        '401': { description: "UNAUTHENTICATED" }
+        '403': { description: "CURRENT_PASSWORD_INVALID" }
+        '502': { description: "PASSWORD_UPDATE_FAILED" }
+  /auth/recovery-codes:
+    post:
+      summary: Re-issue one-time recovery codes
+      description: Requires a session and the current password. Replaces any earlier codes; the new set is returned once and stored only as sha256 digests.
+      security: [{ bearerAuth: [] }]
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [current_password]
+              properties:
+                current_password: { type: string }
+      responses:
+        '200': { description: "recovery_codes: string[8], count: 8" }
+        '401': { description: "UNAUTHENTICATED" }
+        '403': { description: "CURRENT_PASSWORD_INVALID" }
+  /auth/email/verify:
+    post:
+      summary: Verify an email address
+      description: Consumes a single-use email_verification token (30 minute TTL). Verification lifts the one-Goal-Space limit.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [token]
+              properties:
+                token: { type: string }
+      responses:
+        '200': { description: "verified: true, already_verified: boolean" }
+        '400': { description: "VALIDATION_FAILED | AUTH_TOKEN_INVALID" }
+  /auth/email/resend:
+    post:
+      summary: Resend the verification link
+      description: Requires a session. 409 EMAIL_ALREADY_VERIFIED when the address is already verified; email_sent is false when no mail provider is configured.
+      security: [{ bearerAuth: [] }]
+      responses:
+        '202': { description: "accepted: true, email_sent: boolean, email_delivery_configured: boolean" }
+        '401': { description: "UNAUTHENTICATED" }
+        '409': { description: "EMAIL_ALREADY_VERIFIED" }
+        '429': { description: "ACCOUNT_RATE_LIMITED" }
+  /auth/session:
+    get:
+      summary: Session descriptor for the console
+      description: "Returns principal_id, organization_id, display_name, email, email_verified, capabilities, grants [{goal_id, source_space_id, role}], owned_goals, simulated."
+      security: [{ bearerAuth: [] }]
+      responses:
+        '200':
+          description: Session descriptor
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '401': { description: "UNAUTHENTICATED" }
+  /goals/{goalId}/memberships:
+    get:
+      summary: Goal Space roster
+      description: Tenant-scoped read. Lists active and revoked memberships with scope (source_space_id null = whole goal).
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: goalId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200': { description: "memberships: Membership[]" }
+        '403': { description: "FORBIDDEN — no goal.read capability" }
+        '404': { description: "GOAL_NOT_FOUND — unknown or another tenant's goal" }
+    post:
+      summary: Grant a goal-wide or Source-Space-scoped role
+      description: >-
+        Idempotent command (member.grant). The caller must cover the target scope with
+        member.grant, and the granted role's capabilities must be a subset of the caller's
+        capabilities at that scope (no escalation; 403 FORBIDDEN, details.reason
+        role_escalation). The email must belong to an active human principal of the same
+        organization (404 PRINCIPAL_NOT_FOUND). Duplicate active grant → 409
+        MEMBERSHIP_ALREADY_EXISTS. Cross-tenant goal → 404 GOAL_NOT_FOUND.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: goalId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, role]
+              properties:
+                email: { type: string, format: email }
+                role: { type: string, enum: [owner, space_lead, contributor, reviewer, observer] }
+                source_space_id: { type: string, format: uuid, nullable: true }
+      responses:
+        '201': { description: Membership }
+        '403': { description: "FORBIDDEN — out of scope or role_escalation" }
+        '404': { description: "GOAL_NOT_FOUND | PRINCIPAL_NOT_FOUND | SOURCE_SPACE_NOT_FOUND" }
+        '409': { description: "MEMBERSHIP_ALREADY_EXISTS | IDEMPOTENCY_KEY_REUSED" }
+        '422': { description: "VALIDATION_FAILED | SOURCE_SPACE_GOAL_MISMATCH" }
+  /memberships/{membershipId}/revoke:
+    post:
+      summary: Revoke a membership
+      description: >-
+        Idempotent command (member.revoke). Same scope and role rules as granting; the last
+        goal-wide owner cannot be revoked (409 FORBIDDEN, details.reason last_owner); an
+        already-revoked membership answers 409 MEMBERSHIP_ALREADY_REVOKED. Revocation applies
+        on the member's next command.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: membershipId, in: path, required: true, schema: { type: string, format: uuid } }
+        - { name: Idempotency-Key, in: header, required: true, schema: { type: string } }
+      responses:
+        '201': { description: Membership (status revoked, revoked_at set) }
+        '403': { description: "FORBIDDEN — out of scope or role_escalation" }
+        '404': { description: "MEMBERSHIP_NOT_FOUND" }
+        '409': { description: "MEMBERSHIP_ALREADY_REVOKED | FORBIDDEN (last_owner)" }

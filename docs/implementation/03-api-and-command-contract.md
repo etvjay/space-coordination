@@ -281,3 +281,58 @@ Do not expose arbitrary `PATCH status` for protected state fields. Create named 
 ## 9. API compatibility
 
 The contract in `reference-implementation/contracts/openapi.yaml` is a starting specification. It is intentionally partial and must be updated to match actual routes before being used as a generated client source. The database and service tests are the authoritative behavioural checks.
+
+## 10. Account security, recovery and membership management (2026-12-20)
+
+Two layers of authorization, both enforced server-side:
+
+- **Tenant isolation (organization).** Every command and every authenticated read resolves its
+  target inside the caller's organization and answers `404` otherwise (never `403` — a 403 on
+  a foreign id is an existence oracle). Enforced at the store boundary (`assertTenant`), backed
+  by composite `(goal_id, organization_id)` foreign keys.
+- **Per-Source-Space roles (within an organization).** `memberships` carries `goal_id` and a
+  nullable `source_space_id`: `null` covers the whole Goal Space, a value covers only that
+  Source Space. `assertScope` reads active memberships on **every** command (no token
+  caching), so narrowing or revoking applies on the member's next request. An in-organization
+  target outside the caller's scope answers `403 FORBIDDEN` (the caller can already see the
+  object; it is a capability question). Memberships govern **humans**; agent principals are
+  authorized by their mandates and the execution rules.
+
+| Method and route | Purpose | Capability | Notes |
+|---|---|---|---|
+| `POST /api/v1/auth/signup` | Self-serve account creation | none (public) | 201 + 8 one-time recovery codes + `verification_email` status |
+| `POST /api/v1/auth/password/forgot` | Request a reset link | none (public) | always 202; `email_delivery_configured`; per-IP 10/15 min |
+| `POST /api/v1/auth/password/reset` | Set a new password | none (public) | `{token, password}` or `{email, recovery_code, password}`; single-use |
+| `POST /api/v1/auth/password/change` | Change own password | session | verifies the current password with the password grant |
+| `POST /api/v1/auth/recovery-codes` | Re-issue recovery codes | session + password | replaces the previous set; shown once |
+| `POST /api/v1/auth/email/verify` | Verify an email | none (public) | single-use token, 30 min TTL |
+| `POST /api/v1/auth/email/resend` | Resend verification link | session | 409 `EMAIL_ALREADY_VERIFIED` |
+| `GET /api/v1/auth/session` | Session descriptor | session | email, `email_verified`, capabilities, grants, `owned_goals` |
+| `GET /api/v1/goals/:goalId/memberships` | Roster | `goal.read` | tenant-scoped read |
+| `POST /api/v1/goals/:goalId/memberships` | Grant a role | `member.grant` | idempotent (`member.grant`); no escalation; 409 on duplicate |
+| `POST /api/v1/memberships/:membershipId/revoke` | Revoke a role | `member.revoke` | idempotent (`member.revoke`); last goal-wide owner protected |
+
+Secrets at rest: auth tokens and recovery codes are stored as sha256 hex digests only, single
+use (`consumed_at`), with `expires_at` for tokens. The raw values exist only in the emailed
+link or in the one-time signup response. Emailed links go through `lib/email.ts` (Resend
+adapter, `RESEND_API_KEY` + `EMAIL_FROM`); with no provider configured the endpoints report
+`email_delivery_configured: false` instead of claiming delivery.
+
+Gates:
+
+- **Email verification.** An unverified account may own **one** Goal Space; a second
+  `goal.create` answers `403 EMAIL_VERIFICATION_REQUIRED`. Verifying lifts the limit.
+- **Role escalation.** The granter may only grant roles whose capability set is a subset of
+  the granter's own capabilities at the target scope (`403 FORBIDDEN`,
+  `details.reason = role_escalation`). A goal-wide `owner` grant therefore needs a goal-wide
+  `owner` caller.
+- **Last owner.** The last active goal-wide owner membership cannot be revoked
+  (`409 FORBIDDEN`, `details.reason = last_owner`).
+- **Recovery.** Recovery codes are bound to the account email and are case/format tolerant
+  (`xxxxx-xxxxx` or `XXXXXXXXXX`); a code resets the password once and cannot be reused.
+
+Error codes added: `EMAIL_VERIFICATION_REQUIRED` (403), `AUTH_TOKEN_INVALID` (400),
+`RECOVERY_CODE_INVALID` (400), `EMAIL_ALREADY_VERIFIED` (409), `CURRENT_PASSWORD_INVALID`
+(403), `PASSWORD_UPDATE_FAILED` (502), `ACCOUNT_RATE_LIMITED` (429),
+`ACCOUNT_MOCK_UNSUPPORTED` (501), `MEMBERSHIP_ALREADY_EXISTS` (409),
+`MEMBERSHIP_ALREADY_REVOKED` (409), `MEMBERSHIP_NOT_FOUND` (404), `PRINCIPAL_NOT_FOUND` (404).

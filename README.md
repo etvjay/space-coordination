@@ -120,6 +120,43 @@ artifacts answers 404 (`GOAL_NOT_FOUND` / `TASK_NOT_FOUND` / `ARTIFACT_VERSION_N
 and `tests/tenant-isolation.pglite.test.ts` pins all 18 command surfaces plus the
 tenant-scoped reads against the real migrations.
 
+### Roles, verification and account recovery (verified live 2026-12-20)
+
+- **Per-Source-Space roles.** A membership carries a Goal Space and optionally a Source Space:
+  `null` covers the whole goal, a `source_space_id` covers only that space. The store reads
+  memberships on every command (no token caching), so a narrowed or revoked grant applies on
+  the member's next request. Manage them at `/api/v1/goals/{goalId}/memberships` (GET/POST)
+  and `/api/v1/memberships/{membershipId}/revoke`, or with `spacecoord member list|grant|revoke`.
+  A grantee role may not exceed the caller's own capabilities (a space lead cannot mint an
+  owner), the last goal-wide owner cannot be revoked, duplicates answer 409 and cross-tenant
+  ids answer 404. In-organization, out-of-scope targets answer 403 `FORBIDDEN` — the caller
+  already knows the object exists, it is a capability question. Live check: a `space_lead`
+  scoped to Space A created a task there (201), was refused in sibling Space B (403), was
+  refused granting `owner` (403, `role_escalation`), and after revocation was refused on its
+  next write.
+- **Email verification.** A new account can create **one** Goal Space; a second one answers
+  403 `EMAIL_VERIFICATION_REQUIRED` until the email is verified. `POST /api/v1/auth/email/verify`
+  consumes a single-use token (30 min TTL, sha256 at rest); the console shows a banner with a
+  resend button while unverified.
+- **Password reset, two paths.** `POST /api/v1/auth/password/forgot` always answers 202 (it
+  never confirms whether an address exists) and mails a single-use reset link **when a mail
+  provider is configured** (`RESEND_API_KEY` + `EMAIL_FROM`; the transport is a 60-line Resend
+  adapter in `lib/email.ts`). Because this deployment has no mail provider, reset also works
+  with **one-time recovery codes**: eight `XXXXX-XXXXX` codes are shown once at signup (or
+  re-issued with `POST /api/v1/auth/recovery-codes`), stored only as sha256 digests, and each
+  resets the password once via `POST /api/v1/auth/password/reset`. `POST
+  /api/v1/auth/password/change` requires the current password. Live check: reset with a
+  recovery code → old password refused, new password accepted, reused code → 400.
+- **Where the mail dependency bites.** Without `RESEND_API_KEY`, `/forgot-password`,
+  `/api/v1/auth/email/resend` and the signup response say `email_delivery_configured: false`
+  rather than claiming a message went out; verification tokens exist but cannot reach the
+  user, so the verification gate stays closed for accounts that cannot receive mail. Setting
+  `RESEND_API_KEY` (and a verified `EMAIL_FROM` domain for arbitrary recipients) turns both
+  flows on with no code change.
+- **Tests.** 42 test files, 389 tests (`tests/memberships.pglite.test.ts` and
+  `tests/account-security.pglite.test.ts` added on 2026-12-20; the suite runs the real
+  migrations through pglite).
+
 ### MOCK mode — zero env vars, works immediately
 
 With **no** environment variables the app starts in **MOCK MODE** and every page shows the banner
@@ -247,17 +284,42 @@ answers `409 IDEMPOTENCY_KEY_REUSED`. Request bodies are strict: unknown fields 
 
 ## Honest limits (pre-build)
 
-- Authorization is organization-scoped: capabilities are org-wide role grants (owner →
-  wildcard), so there is no per-Source-Space permission boundary yet. Cross-tenant access is
-  blocked at the store boundary (every command and authenticated read resolves its target
-  inside the caller's organization, 404 otherwise) and backed by composite
-  `(goal_id, organization_id)` foreign keys; Supabase RLS is enabled with no client policies —
-  all access goes through the server. There is no password reset or email verification flow
-  (signup pre-confirms emails because the deployment sends no mail).
+- Authorization has two layers. Tenant isolation: every command and authenticated read
+  resolves its target inside the caller's organization and answers 404 otherwise, backed by
+  composite `(goal_id, organization_id)` foreign keys; Supabase RLS is enabled with no client
+  policies, so all access goes through the server. Within an organization: per-Source-Space
+  membership roles, read from the database on every command. Memberships are a **human**
+  boundary — agent principals are authorized by their mandates and the execution rules, not by
+  memberships. Public guest projections (Space View, events catch-up, `/view/[goalId]`, the
+  dossier page) stay public by design.
+- **A principal belongs to one organization.** `principals.organization_id` is a single value
+  and the session is scoped to it, so membership management works between principals of the
+  same organization (grant/revoke by email); cross-organization invitations are not
+  implemented. A self-serve signup always creates its own new organization.
+- **No mail provider is configured on this deployment.** Emailed reset links and verification
+  emails are implemented and tested but only send when `RESEND_API_KEY` (and, for arbitrary
+  recipients, a verified `EMAIL_FROM` domain) is set. Password reset works today through
+  one-time recovery codes; **email verification cannot complete without mail delivery**, so a
+  self-serve account on this deployment can hold one Goal Space until a provider is added.
+  Signup still pre-confirms the Supabase Auth email (`email_confirm: true`) so the password
+  grant works immediately; verification is our own gate, not Supabase's.
+- Recovery codes, auth tokens and password changes are rate-limited by an in-memory per-IP,
+  per-endpoint throttle (10 per 15 minutes) — best-effort, per serverless instance, not a
+  distributed limiter.
+- No two-factor authentication, no session revocation list (a signed Supabase JWT stays valid
+  until it expires), no SSO/SAML.
 - One execution runtime adapter (Fireworks). No cross-runtime federation, no A2A in MVP.
 - Evidence checks are structural (quote occurs on the cited page) — they do not certify truth,
   authenticity or legal compliance. The final vendor decision is human-owned.
 - Not market-validated. The thesis is a hypothesis until target-user discovery says otherwise.
+
+## After the buildathon
+
+The next four weeks are committed in public in `docs/submission/post-buildathon-plan.md`:
+mail provider + cross-organization invitations, an npm SDK and an MCP server, an independent
+review of the authorization boundary, then a paid pricing pilot. A pricing hypothesis (free
+self-host; hosted Team tier; usage-based Scale) is in the submission draft, labelled as
+proposed and not validated.
 
 ## Build-time AI use
 

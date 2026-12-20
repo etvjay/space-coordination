@@ -43,17 +43,32 @@ build. Verify each link as a stranger before submitting; keep the timestamped re
 > demo because the ability to say no is the product.
 >
 > Anyone can create an account self-serve at /signup (real Supabase Auth user plus a personal
-> workspace, verified live); operators drive the whole lifecycle two ways: in the browser
-> through /signup or /signin and the owner console (create Source Spaces and mandates,
-> upload documents, create tasks, drive task transitions), or fully headless through the
-> zero-dependency `spacecoord` CLI (auth, goal, space, document, task, run, verify, accept,
-> dossier export, one-command demo) with --json envelopes, idempotency keys and clean exit
-> codes — the same public API the app itself uses.
+> workspace, eight one-time recovery codes shown once, verified live); operators drive the
+> whole lifecycle two ways: in the browser through /signup or /signin and the owner console
+> (create Source Spaces and mandates, upload documents, create tasks, drive task transitions,
+> grant per-Source-Space roles, recover a password with a recovery code), or fully headless
+> through the zero-dependency `spacecoord` CLI (auth incl. forgot/reset/verify, member
+> list/grant/revoke, goal, space, document, task, run, verify, accept, dossier export,
+> one-command demo) with --json envelopes, idempotency keys and clean exit codes — the same
+> public API the app itself uses. Authorization has two layers: tenant isolation (another
+> organization's ids answer 404) and per-Source-Space membership roles inside an organization
+> (a member scoped to one Source Space is refused in a sibling space, cannot grant a role
+> above its own, and loses access on its next command after revocation — verified live).
 >
 > Stack: Next.js 15, Postgres (Supabase) with schema-level invariants and triggers, no ORM,
 > Supabase Auth sessions with role-scoped capabilities, Fireworks Nexus Auto for all model
-> calls. Public repo with 373 tests, CI green on every push, honest-limits sections in the
-> README. Built with an AI coding crew (Hermes Agent through Nexus Auto) with human review of
+> calls. Public repo with 42 test files and 389 tests, CI green on every push, honest-limits
+> sections in the README (including the one thing that needs a mail provider: emailed reset
+> and verification links; password reset works today with one-time recovery codes).
+>
+> Pricing hypothesis (proposed, to confirm with the first design partners — not validated):
+> self-host is free under MIT; the hosted Team tier is $99 per organization per month (up to 5
+> members, 10 active Goal Spaces, per-Space roles, the audit trail) with model executions
+> passed through at provider cost plus a 20% platform fee; Scale adds SSO and longer
+> retention on a usage contract. Design-partner pilots run free for 90 days in exchange for
+> weekly feedback and a written case study. The four-week plan to get there — mail provider,
+> cross-org invitations, npm SDK and MCP server, independent review, pricing pilot — is
+> published at `docs/submission/post-buildathon-plan.md`. Built with an AI coding crew (Hermes Agent through Nexus Auto) with human review of
 > every commit; all demo data is fictional and labelled.
 
 ## Pre-submit checklist

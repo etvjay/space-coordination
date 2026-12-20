@@ -82,6 +82,37 @@ grant as `auth login` and stores the session. A brand-new account holds exactly 
 capability — `goal.create` — until its first Goal Space is created, which grants the owner
 membership that unlocks the rest (tests/signup.pglite.test.ts pins this contract).
 Duplicate emails come back as `EMAIL_ALREADY_REGISTERED` (exit 1): use `auth login`.
+`auth signup` also prints (and emits in `--json`) the eight one-time recovery codes returned by
+the API — they are shown once, so save them.
+
+```bash
+# Account recovery (no session required)
+node cli/spacecoord.mjs auth forgot-password --email you@example.com
+#   → 202 always; prints whether this deployment can send mail (email_delivery_configured)
+node cli/spacecoord.mjs auth reset-password --email you@example.com --code XXXXX-XXXXX --password '***'
+node cli/spacecoord.mjs auth reset-password --token <reset-token> --password '***'
+node cli/spacecoord.mjs auth verify-email --token <verification-token>
+```
+
+Recovery codes are the reset path that works without a mail provider; an emailed reset link
+(`--token`) and verification links only send when the deployment has `RESEND_API_KEY` set.
+Reset secrets work once (`AUTH_TOKEN_INVALID` / `RECOVERY_CODE_INVALID` otherwise).
+
+### `member` — Goal Space roster and per-Source-Space roles
+
+```bash
+node cli/spacecoord.mjs member list   --goal <goalId>
+node cli/spacecoord.mjs member grant  --goal <goalId> --email person@example.com \
+    --role space_lead [--space <sourceSpaceId>]      # omit --space for a goal-wide grant
+node cli/spacecoord.mjs member revoke --membership <membershipId>
+```
+
+Roles: `owner | space_lead | contributor | reviewer | observer`. A grant without `--space`
+covers the whole Goal Space; with `--space` it covers only that Source Space, so the member is
+refused (403 `FORBIDDEN`) in sibling spaces and on goal-wide commands. The caller must cover
+the target scope with `member.grant`, may not grant a role above its own capabilities
+(`details.reason = role_escalation`), and the last goal-wide owner cannot be revoked
+(`last_owner`). Cross-tenant ids answer 404; duplicates answer 409.
 
 ## Command reference
 
