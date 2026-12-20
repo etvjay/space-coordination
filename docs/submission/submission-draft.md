@@ -15,9 +15,7 @@ be in before it closes.
 ## Form fields
 
 - **Project name:** SpaceCoord — coordination and assurance for human-agent work
-- **Short description (180 characters max, paste as-is — 154 chars):** Project owners
-  coordinating humans and AI agents on one outcome: who owns each deliverable, which handoffs
-  resolved, whether agent work traces to sources.
+- **Short description (180 characters max, paste as-is, 176 chars):** Project owners running vendor evaluations with humans and AI agents: who owns each deliverable, which handoffs resolved, and whether agent output traces to a cited source page.
 - **Nexus Account ID:** jaydearcadian (profile: nexus.fireworks.ai/settings/profile — keep the
   ID visible in both screenshots, hide API keys, email and billing)
 - **How Nexus was used (usage note):** build-time: Hermes Agent, the coding agent that wrote
@@ -36,7 +34,29 @@ be in before it closes.
   /goals/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02/dossier, performance:
   /goals/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02/performance; synthetic fixture world:
   /view/cd3f029c-4824-4b08-a546-de34de4fa2a4
+- **Technologies and prior work (optional, 297 chars):** Next.js 15, TypeScript, Supabase (Postgres, Auth, Storage), Fireworks Nexus Auto (open-weight models via the auto router), unpdf for PDF text extraction, Vercel. Built from scratch during the buildathon; no fork or starter project. API surface and decisions are documented in docs/implementation/.
+- **This project uses paid APIs:** tick it (Fireworks Nexus inference is paid)
+- **What did you build on? (1000 chars max, paste as-is, 924 chars):** Built from scratch during the buildathon, no forked starter. Next.js 15 + TypeScript on Vercel; Postgres (Supabase) with SQL migrations, triggers and RLS enabled; Supabase Auth for sessions; Supabase Storage for documents. Model calls: Fireworks Nexus Auto router (provider fireworks, model auto, open-weight only) over the OpenAI-compatible chat completions API with JSON-schema structured outputs; the app has a runtime adapter registry (fireworks-nexus default, openai-compatible for any OpenAI-compatible endpoint). PDF text extraction: unpdf (per-page text, sha256 per page). Interfaces: public REST API (OpenAPI 3 in docs/implementation/openapi.yaml), zero-dependency Node CLI (cli/spacecoord.mjs), MCP server over stdio (mcp/spacecoord-mcp.mjs). Build-time coding agent: Hermes Agent, routed through Nexus Auto, with human review of every commit. Tests: vitest + pglite running the real migrations; GitHub Actions CI.
+- **Team & track:** Solo · Indie; coding agent: Hermes Agent routed through Nexus Auto. The
+  portal's selector showed "Droid" on 2026-12-20 22:33 UTC, which is not the agent that wrote
+  this code; check the selector's options and pick Hermes Agent if listed, otherwise the "What
+  did you build on?" text above states it.
 - **Judging-partner contact consent:** tick it yourself in the portal (human action)
+
+## Nexus Resets Challenge 03 — community demo page (2026-12-20)
+
+Page: ultra-fast-buildathon.fireworks.ai dashboard → Get Nexus Resets → Pre-submission community demo.
+Limits are 120 characters per field; counts below are exact.
+
+- **Project name:** `SpaceCoord`
+- **The problem (118/120, paste as-is):**
+  `Vendor reviews mix humans and AI agents. Owners can't prove who owned what, which handoffs closed, or quotes are real.`
+- **The solution (117/120, paste as-is):**
+  `SpaceCoord: scoped mandates, verbatim quote checks on cited pages, human-only acceptance, accepted-work-only dossier.`
+- **Promo consent:** the page states that sharing a take lets HackerSquad and Fireworks use that take and the
+  project details for promotional purposes. The participant waiver describes the same permission as separate
+  from judging ("They need separate permission to feature your demo, image, voice, likeness or testimonial").
+  Optional; only needed to complete Challenge 03. Judging submission is separate and does not depend on it.
 
 ## Project description (paste as-is)
 
