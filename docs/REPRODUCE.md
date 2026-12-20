@@ -44,7 +44,8 @@ npx tsc --noEmit
 npm run build
 ```
 
-- Suite: **43 files, 392 passed | 2 skipped** (2026-12-20). The `pglite` projects run the real
+- Suite: **43 files, 392 passed | 2 skipped**, 26.6 s, run as `npm test` inside the fresh clone
+  on 2026-12-20 (no env vars set). The `pglite` projects run the real
   SQL migrations (`supabase/migrations/*.sql`) through PGlite in-process, so schema
   invariants, triggers, tenant isolation, per-Source-Space authorization and account security
   are tested against the actual DDL, not a hand-written fake.
