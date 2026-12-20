@@ -134,6 +134,13 @@ function ExecutionRow({
       <StatusChip tone="failed" title="Latest deterministic verification on the draft version">
         failed
       </StatusChip>
+    ) : execution.verification_result === "inconclusive" ? (
+      <StatusChip
+        tone="waiting"
+        title="Latest deterministic verification ran but could not conclude: the check set found gaps (e.g. uncovered criteria)"
+      >
+        inconclusive
+      </StatusChip>
     ) : (
       <StatusChip tone="neutral">not verified</StatusChip>
     );

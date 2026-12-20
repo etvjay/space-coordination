@@ -452,6 +452,7 @@ export function GoalConsole({
           goalId={goalId}
           session={session}
           projection={projection}
+          spaces={spaces}
           onChanged={refresh}
         />
       </div>
@@ -1461,7 +1462,7 @@ interface ReviewVersion {
   versionId: string;
   taskTitle: string;
   model: string;
-  verification: "passed" | "failed" | null;
+  verification: "passed" | "failed" | "inconclusive" | null;
 }
 
 function readReviewVersions(projection: SpaceViewProjection): ReviewVersion[] {
@@ -1485,14 +1486,21 @@ function ReviewAcceptancePanel({
   goalId,
   session,
   projection,
+  spaces,
   onChanged,
 }: {
   goalId: string;
   session: StoredSession;
   projection: SpaceViewProjection;
+  spaces: SpaceViewProjection["topology"]["source_spaces"];
   onChanged: () => Promise<void>;
 }) {
   const versions = useMemo(() => readReviewVersions(projection), [projection]);
+  const defaultDossierSpaceId = useMemo(() => {
+    const named = spaces.find((space) => /dossier/i.test(space.name));
+    return (named ?? spaces[0])?.id ?? "";
+  }, [spaces]);
+  const [dossierSpaceId, setDossierSpaceId] = useState(defaultDossierSpaceId);
   const [busyKey, setBusyKey] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, CommandFailure>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
@@ -1535,7 +1543,7 @@ function ReviewAcceptancePanel({
 
   function submitVersion(version: ReviewVersion): void {
     void act(
-      `submit:${version.versionId}`,
+      version.versionId,
       () =>
         postCommand(`/api/v1/artifact-versions/${version.versionId}/submit`, {}, session),
       () => "Version submitted for review.",
@@ -1544,7 +1552,7 @@ function ReviewAcceptancePanel({
 
   function verifyVersion(version: ReviewVersion): void {
     void act(
-      `verify:${version.versionId}`,
+      version.versionId,
       () =>
         postCommand(`/api/v1/artifact-versions/${version.versionId}/verification-runs`, {}, session),
       (data) => {
@@ -1559,7 +1567,7 @@ function ReviewAcceptancePanel({
     const reason = (reasons[version.versionId] ?? "").trim();
     if (reason === "") return;
     void act(
-      `decide:${version.versionId}`,
+      version.versionId,
       () =>
         postCommand(
           `/api/v1/artifact-versions/${version.versionId}/acceptance`,
@@ -1574,8 +1582,15 @@ function ReviewAcceptancePanel({
     setDossierBusy(true);
     setDossierError(null);
     setDossierNote(null);
+    const selectedSpace = spaces.some((space) => space.id === dossierSpaceId)
+      ? dossierSpaceId
+      : defaultDossierSpaceId;
     try {
-      const result = await postCommand(`/api/v1/goals/${goalId}/dossier`, {}, session);
+      const result = await postCommand(
+        `/api/v1/goals/${goalId}/dossier`,
+        selectedSpace === "" ? {} : { source_space_id: selectedSpace },
+        session,
+      );
       if (!result.ok) {
         setDossierError(result);
         return;
@@ -1634,7 +1649,9 @@ function ReviewAcceptancePanel({
                             ? "ok"
                             : version.verification === "failed"
                               ? "failed"
-                              : "neutral"
+                              : version.verification === "inconclusive"
+                                ? "waiting"
+                                : "neutral"
                         }
                       >
                         {version.verification === null ? "not verified" : version.verification}
@@ -1704,6 +1721,21 @@ function ReviewAcceptancePanel({
           </ul>
         )}
         <div className="review-dossier">
+          <label htmlFor="console-dossier-space" className="small muted">
+            File the dossier in
+          </label>
+          <select
+            id="console-dossier-space"
+            value={spaces.some((space) => space.id === dossierSpaceId) ? dossierSpaceId : defaultDossierSpaceId}
+            onChange={(event) => setDossierSpaceId(event.target.value)}
+          >
+            {spaces.length === 0 ? <option value="">no Source Spaces yet</option> : null}
+            {spaces.map((space) => (
+              <option key={space.id} value={space.id}>
+                {space.name}
+              </option>
+            ))}
+          </select>
           <button
             type="button"
             className="btn secondary small"

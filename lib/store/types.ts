@@ -219,7 +219,7 @@ export interface SpaceViewExecutionSummary {
   /** Candidate evidence rows the execution recorded. */
   evidence_count: number | null;
   /** Latest deterministic verification result on that version, when one was run. */
-  verification_result: "passed" | "failed" | null;
+  verification_result: "passed" | "failed" | "inconclusive" | null;
   simulated: boolean;
   created_at: string;
 }

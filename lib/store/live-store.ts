@@ -667,7 +667,9 @@ function mapExecution(
  */
 function mapExecutionSummary(row: ExecutionSummaryRow): SpaceViewExecutionSummary {
   const verification =
-    row.verification_result === "passed" || row.verification_result === "failed"
+    row.verification_result === "passed" ||
+    row.verification_result === "failed" ||
+    row.verification_result === "inconclusive"
       ? row.verification_result
       : null;
   return {
