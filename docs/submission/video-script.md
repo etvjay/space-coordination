@@ -38,7 +38,7 @@ then the test list if quick.
 **Say:**
 > "I built this with an AI coding crew: Hermes Agent, routed through Fireworks Nexus Auto,
 > was my build-time pair — it planned the schema, wrote the store, the API, and the tests
-> with me reviewing every commit. The repo is public: 31 test files, 266 tests, CI green on
+> with me reviewing every commit. The repo is public: 39 test files, 373 tests, CI green on
 > every push, and the app's own runtime inference ALSO goes through Nexus Auto, server-side,
 > open-weight models only.
 >

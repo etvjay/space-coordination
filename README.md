@@ -112,6 +112,14 @@ Goal Space: create Source Spaces and mandates, upload documents, create tasks an
 transitions, each posting the real command with `Authorization: Bearer` and a fresh
 `Idempotency-Key`. Anonymous visitors keep the read-only public Space View and dossier.
 
+Verified live 2026-12-20: `POST /api/v1/auth/signup` provisioned a real account (201), the
+password grant signed in, the new owner created its first Goal Space (201) and a Source Space
+inside it (201); duplicate email → 409, schema errors → 400. Tenancy is organization-scoped:
+the same session reading or writing another organization's goal, task, documents or
+artifacts answers 404 (`GOAL_NOT_FOUND` / `TASK_NOT_FOUND` / `ARTIFACT_VERSION_NOT_FOUND`),
+and `tests/tenant-isolation.pglite.test.ts` pins all 18 command surfaces plus the
+tenant-scoped reads against the real migrations.
+
 ### MOCK mode — zero env vars, works immediately
 
 With **no** environment variables the app starts in **MOCK MODE** and every page shows the banner
@@ -239,6 +247,13 @@ answers `409 IDEMPOTENCY_KEY_REUSED`. Request bodies are strict: unknown fields 
 
 ## Honest limits (pre-build)
 
+- Authorization is organization-scoped: capabilities are org-wide role grants (owner →
+  wildcard), so there is no per-Source-Space permission boundary yet. Cross-tenant access is
+  blocked at the store boundary (every command and authenticated read resolves its target
+  inside the caller's organization, 404 otherwise) and backed by composite
+  `(goal_id, organization_id)` foreign keys; Supabase RLS is enabled with no client policies —
+  all access goes through the server. There is no password reset or email verification flow
+  (signup pre-confirms emails because the deployment sends no mail).
 - One execution runtime adapter (Fireworks). No cross-runtime federation, no A2A in MVP.
 - Evidence checks are structural (quote occurs on the cited page) — they do not certify truth,
   authenticity or legal compliance. The final vendor decision is human-owned.
