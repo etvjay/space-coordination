@@ -69,6 +69,9 @@ import type {
   SpaceViewAgentActivity,
   SpaceViewExecutionSummary,
   SpaceViewProjection,
+  GoalPerformance,
+  AdvisoryAssessmentInput,
+  AdvisoryAssessmentRecord,
   TaskCriterion,
   TaskRecord,
   VerificationRunInput,
@@ -102,6 +105,7 @@ import { beginIdempotent, completeIdempotent } from "../db/idempotency";
 import { hashOperationInput } from "../db/request-hash";
 import { storageBackendFromKey } from "../storage/keys";
 import { computeEvidenceCompleteness } from "../checks/completeness";
+import { aggregatePerformance } from "../performance/aggregate";
 import { checkQuoteVerbatim } from "../checks/validators/quote";
 import { resolveDocumentStorage } from "../storage";
 import { getConfig } from "../config";
@@ -194,6 +198,7 @@ interface DocumentRow {
   byte_size: number | string | bigint;
   storage_key: string;
   content_sha256: string;
+  document_date?: string | Date | null;
   extraction_status: string;
   extraction_error: string | null;
   uploaded_by_principal_id: string;
@@ -206,6 +211,7 @@ interface DocumentPageRow {
   document_id: string;
   page_number: number;
   extracted_text: string;
+  text_sha256?: string | null;
   created_at: Date | string;
 }
 
@@ -326,6 +332,33 @@ function mapEvent(row: EventRow): DomainEventRecord {
   };
 }
 
+interface AdvisoryAssessmentRow {
+  id: string;
+  organization_id: string;
+  artifact_version_id: string;
+  runtime_id: string;
+  model: string;
+  summary: string;
+  findings: unknown;
+  created_by_principal_id: string;
+  created_at: Date | string;
+}
+
+function mapAdvisoryAssessment(row: AdvisoryAssessmentRow): AdvisoryAssessmentRecord {
+  return {
+    id: row.id,
+    organization_id: row.organization_id,
+    artifact_version_id: row.artifact_version_id,
+    runtime_id: row.runtime_id,
+    model: row.model,
+    summary: row.summary,
+    findings: Array.isArray(row.findings) ? (row.findings as AdvisoryAssessmentRecord["findings"]) : [],
+    created_by_principal_id: row.created_by_principal_id,
+    created_at: iso(row.created_at),
+    simulated: false,
+  };
+}
+
 function mapDocument(row: DocumentRow): DocumentRecord {
   return {
     id: row.id,
@@ -338,6 +371,7 @@ function mapDocument(row: DocumentRow): DocumentRecord {
     storage_key: row.storage_key,
     storage_backend: storageBackendFromKey(row.storage_key),
     content_sha256: row.content_sha256,
+    document_date: toDateOnly(row.document_date ?? null),
     extraction_status: row.extraction_status as DocumentExtractionStatus,
     extraction_error: row.extraction_error,
     uploaded_by_principal_id: row.uploaded_by_principal_id,
@@ -353,9 +387,18 @@ function mapDocumentPage(row: DocumentPageRow): DocumentPageRecord {
     document_id: row.document_id,
     page_number: Number(row.page_number),
     extracted_text: row.extracted_text,
+    text_sha256: row.text_sha256 ?? null,
     created_at: iso(row.created_at),
     simulated: false,
   };
+}
+
+/** Normalizes a pg `date` (Date at UTC midnight or 'YYYY-MM-DD') to a plain date string. */
+function toDateOnly(value: string | Date | null): string | null {
+  if (value === null || value === undefined) return null;
+  if (value instanceof Date) return value.toISOString().slice(0, 10);
+  const text = String(value);
+  return text.length >= 10 ? text.slice(0, 10) : text;
 }
 
 // ---------------------------------------------------------------------------
@@ -428,6 +471,7 @@ interface ExecutionRow {
   principal_id: string;
   mandate_id: string;
   provider: string;
+  runtime_id: string | null;
   model: string;
   status: string;
   // NOTE: executions has NO execution_mode column (migration 001) — the mode is a
@@ -452,6 +496,7 @@ interface ExecutionSummaryRow {
   task_id: string;
   task_title: string;
   provider: string;
+  runtime_id: string | null;
   model: string;
   status: string;
   duration_ms: number | string | null;
@@ -637,6 +682,7 @@ function mapExecution(
     principal_id: row.principal_id,
     mandate_id: row.mandate_id,
     provider: row.provider,
+    runtime_id: typeof row.runtime_id === "string" && row.runtime_id !== "" ? row.runtime_id : "fireworks-nexus",
     model: row.model,
     status: row.status as ExecutionRecord["status"],
     // No DB column: the requested mode is carried on the record at creation; every
@@ -677,6 +723,7 @@ function mapExecutionSummary(row: ExecutionSummaryRow): SpaceViewExecutionSummar
     task_id: row.task_id,
     task_title: row.task_title,
     provider: row.provider,
+    runtime_id: typeof row.runtime_id === "string" && row.runtime_id !== "" ? row.runtime_id : null,
     requested_model: "auto",
     model: row.model === null || row.model === undefined || row.model === "" ? null : row.model,
     status: row.status,
@@ -705,6 +752,7 @@ const EXECUTION_SUMMARY_SQL = `
          e.task_id,
          t.title as task_title,
          e.provider,
+         e.runtime_id,
          e.model,
          e.status,
          e.duration_ms,
@@ -3627,6 +3675,201 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
       );
     },
 
+    async getGoalPerformance(goalId: string): Promise<GoalPerformance | null> {
+      return withDb("getGoalPerformance", (db) =>
+        db.transaction(async (tx) => {
+          const goalResult = await tx.query<{ id: string }>(
+            "select id from goal_spaces where id = $1",
+            [goalId],
+          );
+          if (!goalResult.rows[0]) return null;
+
+          const spaces = await tx.query<{ id: string; name: string }>(
+            "select id, name from source_spaces where goal_id = $1 order by created_at asc, id asc",
+            [goalId],
+          );
+          const membershipRows = await tx.query<{
+            principal_id: string;
+            role: string;
+            source_space_id: string | null;
+            status: string;
+          }>(
+            "select principal_id, role, source_space_id, status from memberships where goal_id = $1",
+            [goalId],
+          );
+          const mandateRows = await tx.query<{
+            id: string;
+            subject_principal_id: string;
+            source_space_id: string;
+            status: string;
+          }>(
+            "select id, subject_principal_id, source_space_id, status from mandates where goal_id = $1",
+            [goalId],
+          );
+          const executionRows = await tx.query<{
+            id: string;
+            principal_id: string;
+            status: string;
+            model: string;
+            runtime_id: string | null;
+            duration_ms: number | string | null;
+            input_tokens: number | string | null;
+            output_tokens: number | string | null;
+            created_at: Date | string;
+            finished_at: Date | string | null;
+            cost_usd: string | number | null;
+          }>(
+            `select e.id, e.principal_id, e.status, e.model, e.runtime_id, e.duration_ms,
+                    e.input_tokens, e.output_tokens, e.created_at, e.finished_at,
+                    (select (evt.data->>'cost_usd')::numeric from domain_events evt
+                      where evt.goal_id = e.goal_id
+                        and evt.aggregate_id = e.id
+                        and evt.event_type = 'execution.completed'
+                      order by evt.recorded_at desc
+                      limit 1) as cost_usd
+               from executions e
+              where e.goal_id = $1
+              order by e.created_at asc, e.id asc`,
+            [goalId],
+          );
+          const versionRows = await tx.query<{
+            id: string;
+            created_by_principal_id: string;
+            execution_id: string | null;
+            status: string;
+            created_at: Date | string;
+          }>(
+            `select av.id, av.created_by_principal_id, av.execution_id, av.status, av.created_at
+               from artifact_versions av
+               join artifacts a on a.id = av.artifact_id
+              where a.goal_id = $1
+              order by av.created_at asc, av.id asc`,
+            [goalId],
+          );
+          const acceptanceRows = await tx.query<{
+            reviewer_principal_id: string;
+            decision: string;
+            artifact_version_id: string;
+            created_at: Date | string;
+          }>(
+            `select ad.reviewer_principal_id, ad.decision, ad.artifact_version_id, ad.created_at
+               from acceptance_decisions ad
+               join artifact_versions av on av.id = ad.artifact_version_id
+               join artifacts a on a.id = av.artifact_id
+              where a.goal_id = $1
+              order by ad.created_at asc, ad.id asc`,
+            [goalId],
+          );
+          const verificationRows = await tx.query<{
+            created_by_principal_id: string;
+            result: string;
+          }>(
+            `select vr.created_by_principal_id, vr.result
+               from verification_runs vr
+               join artifact_versions av on av.id = vr.artifact_version_id
+               join artifacts a on a.id = av.artifact_id
+              where a.goal_id = $1`,
+            [goalId],
+          );
+          const documentRows = await tx.query<{ uploaded_by_principal_id: string }>(
+            "select uploaded_by_principal_id from documents where goal_id = $1",
+            [goalId],
+          );
+          const eventRows = await tx.query<{
+            actor_principal_id: string | null;
+            actor_type: string;
+            event_type: string;
+            occurred_at: Date | string;
+          }>(
+            `select actor_principal_id, actor_type, event_type, occurred_at
+               from domain_events
+              where goal_id = $1
+              order by event_seq asc`,
+            [goalId],
+          );
+          const evidenceRows = await tx.query<{ artifact_version_id: string }>(
+            `select ev.artifact_version_id
+               from evidence ev
+               join artifact_versions av on av.id = ev.artifact_version_id
+               join artifacts a on a.id = av.artifact_id
+              where a.goal_id = $1`,
+            [goalId],
+          );
+
+          const principalIds = new Set<string>();
+          for (const row of mandateRows.rows) principalIds.add(row.subject_principal_id);
+          for (const row of membershipRows.rows) principalIds.add(row.principal_id);
+          for (const row of acceptanceRows.rows) principalIds.add(row.reviewer_principal_id);
+          for (const row of verificationRows.rows) principalIds.add(row.created_by_principal_id);
+          for (const row of documentRows.rows) principalIds.add(row.uploaded_by_principal_id);
+          for (const row of eventRows.rows) {
+            if (row.actor_principal_id !== null) principalIds.add(row.actor_principal_id);
+          }
+          type PrincipalMini = {
+            id: string;
+            display_name: string;
+            principal_type: "human" | "agent" | "system";
+          };
+          const principalIdList = [...principalIds];
+          const principalList: PrincipalMini[] =
+            principalIdList.length === 0
+              ? []
+              : (
+                  await tx.query<PrincipalMini>(
+                    "select id, display_name, principal_type from principals where id = any($1::uuid[])",
+                    [principalIdList],
+                  )
+                ).rows;
+
+          return aggregatePerformance({
+            goalId,
+            generatedAt: new Date().toISOString(),
+            backend: "supabase",
+            simulated: false,
+            sourceSpaces: spaces.rows,
+            principals: principalList,
+            memberships: membershipRows.rows,
+            mandates: mandateRows.rows,
+            executions: executionRows.rows.map((row) => ({
+              id: row.id,
+              principal_id: row.principal_id,
+              status: row.status,
+              model: row.model,
+              runtime_id: row.runtime_id,
+              duration_ms: row.duration_ms === null ? null : Number(row.duration_ms),
+              input_tokens: row.input_tokens === null ? null : Number(row.input_tokens),
+              output_tokens: row.output_tokens === null ? null : Number(row.output_tokens),
+              cost_usd: row.cost_usd === null ? null : Number(row.cost_usd),
+              created_at: iso(row.created_at),
+              finished_at: row.finished_at === null ? null : iso(row.finished_at),
+            })),
+            versions: versionRows.rows.map((row) => ({
+              id: row.id,
+              created_by_principal_id: row.created_by_principal_id,
+              execution_id: row.execution_id,
+              status: row.status,
+              created_at: iso(row.created_at),
+            })),
+            acceptances: acceptanceRows.rows.map((row) => ({
+              reviewer_principal_id: row.reviewer_principal_id,
+              decision: row.decision,
+              artifact_version_id: row.artifact_version_id,
+              created_at: iso(row.created_at),
+            })),
+            verificationRuns: verificationRows.rows,
+            documents: documentRows.rows,
+            events: eventRows.rows.map((row) => ({
+              actor_principal_id: row.actor_principal_id,
+              actor_type: row.actor_type,
+              event_type: row.event_type,
+              occurred_at: iso(row.occurred_at),
+            })),
+            evidence: evidenceRows.rows,
+          });
+        }),
+      );
+    },
+
     async getSpaceView(goalId: string): Promise<SpaceViewProjection | null> {
       return withDb("getSpaceView", (db) =>
         db.transaction(async (tx) => {
@@ -4606,9 +4849,9 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             const inserted = await tx.query<DocumentRow>(
               `insert into documents (
                  organization_id, goal_id, source_space_id, original_filename, content_type,
-                 byte_size, storage_key, content_sha256, extraction_status, extraction_error,
-                 uploaded_by_principal_id
-               ) values ($1, $2, $3, $4, $5, $6, $7, $8, 'pending', null, $9)
+                 byte_size, storage_key, content_sha256, document_date, extraction_status,
+                 extraction_error, uploaded_by_principal_id
+               ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'pending', null, $10)
                on conflict (storage_key) do nothing
                returning *`,
               [
@@ -4620,6 +4863,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
                 input.byte_size,
                 input.storage_key,
                 input.content_sha256,
+                input.document_date ?? null,
                 ctx.principalId,
               ],
             );
@@ -4788,11 +5032,17 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               }
               seen.add(page.page_number);
               await tx.query(
-                `insert into document_pages (document_id, page_number, extracted_text)
-                 values ($1, $2, $3)
+                `insert into document_pages (document_id, page_number, extracted_text, text_sha256)
+                 values ($1, $2, $3, $4)
                  on conflict (document_id, page_number)
-                 do update set extracted_text = excluded.extracted_text`,
-                [documentId, page.page_number, page.extracted_text],
+                 do update set extracted_text = excluded.extracted_text,
+                               text_sha256 = excluded.text_sha256`,
+                [
+                  documentId,
+                  page.page_number,
+                  page.extracted_text,
+                  createHash("sha256").update(page.extracted_text, "utf8").digest("hex"),
+                ],
               );
             }
             await tx.query(
@@ -5087,8 +5337,8 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
           const inserted = await tx.query<ExecutionRow>(
             `insert into executions (
                organization_id, goal_id, source_space_id, task_id, principal_id, mandate_id,
-               provider, model, status, trace_id, started_at
-             ) values ($1, $2, $3, $4, $5, $6, $7, $8, 'running', $9, now())
+               provider, model, runtime_id, status, trace_id, started_at
+             ) values ($1, $2, $3, $4, $5, $6, $7, $8, $9, 'running', $10, now())
              returning *`,
             [
               task.organization_id,
@@ -5099,6 +5349,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               mandate.id,
               input.provider,
               input.model,
+              input.runtime_id ?? "fireworks-nexus",
               ctx.traceId,
             ],
           );
@@ -5122,6 +5373,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
                 task_id: execution.task_id,
                 mandate_id: execution.mandate_id,
                 agent_principal_id: execution.principal_id,
+                runtime_id: execution.runtime_id,
                 provider: execution.provider,
                 model: execution.model,
                 execution_mode: execution.execution_mode,
@@ -5583,6 +5835,128 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             evidence: evidenceResult.rows.map(mapEvidence),
             goal_documents: documentsResult.rows.map(mapDocument),
           };
+        }),
+      );
+    },
+
+    async recordAdvisoryAssessment(
+      artifactVersionId: string,
+      input: AdvisoryAssessmentInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<AdvisoryAssessmentRecord>> {
+      return withDb("recordAdvisoryAssessment", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "support_assessment.record";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { artifactVersionId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") {
+            return idem.response as CommandResult<AdvisoryAssessmentRecord>;
+          }
+
+          const ownerResult = await tx.query<{
+            organization_id: string;
+            goal_id: string;
+            source_space_id: string | null;
+          }>(
+            `select a.organization_id, a.goal_id, a.source_space_id
+               from artifact_versions av
+               join artifacts a on a.id = av.artifact_id
+              where av.id = $1`,
+            [artifactVersionId],
+          );
+          const owner = ownerResult.rows[0];
+          if (!owner) {
+            throw new StoreError(
+              "ARTIFACT_VERSION_NOT_FOUND",
+              "Artifact version not found or not visible.",
+              404,
+              { artifact_version_id: artifactVersionId },
+            );
+          }
+          assertTenant(
+            owner.organization_id,
+            ctx,
+            "ARTIFACT_VERSION_NOT_FOUND",
+            "Artifact version not found or not visible.",
+            { artifact_version_id: artifactVersionId },
+          );
+          // Same capability as verification: an advisory assessment is a review-side read of the
+          // evidence, not an acceptance decision.
+          await assertScope(tx, ctx, "verification.run", owner.goal_id, owner.source_space_id);
+
+          const inserted = await tx.query<AdvisoryAssessmentRow>(
+            `insert into advisory_assessments (
+               organization_id, artifact_version_id, runtime_id, model, summary, findings,
+               created_by_principal_id
+             ) values ($1, $2, $3, $4, $5, $6::jsonb, $7)
+             returning *`,
+            [
+              owner.organization_id,
+              artifactVersionId,
+              input.runtime_id,
+              input.model,
+              input.summary,
+              JSON.stringify(input.findings),
+              ctx.principalId,
+            ],
+          );
+          const row = inserted.rows[0];
+          if (!row) throw new Error("advisory_assessments insert returned no row");
+          const assessment = mapAdvisoryAssessment(row);
+          const event = await insertEvent(tx, {
+            organizationId: owner.organization_id,
+            goalId: owner.goal_id,
+            sourceSpaceId: owner.source_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "support_assessment.recorded",
+            aggregateType: "advisory_assessment",
+            aggregateId: assessment.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              advisory_assessment_id: assessment.id,
+              artifact_version_id: assessment.artifact_version_id,
+              runtime_id: assessment.runtime_id,
+              model: assessment.model,
+              summary: assessment.summary,
+              findings_count: assessment.findings.length,
+              advisory: true,
+              simulated: false,
+            },
+          });
+          const result: CommandResult<AdvisoryAssessmentRecord> = {
+            data: assessment,
+            event,
+          };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async listAdvisoryAssessments(
+      artifactVersionId: string,
+    ): Promise<AdvisoryAssessmentRecord[] | null> {
+      return withDb("listAdvisoryAssessments", (db) =>
+        db.transaction(async (tx) => {
+          const exists = await tx.query<{ id: string }>(
+            "select id from artifact_versions where id = $1",
+            [artifactVersionId],
+          );
+          if (!exists.rows[0]) return null;
+          const rows = await tx.query<AdvisoryAssessmentRow>(
+            `select * from advisory_assessments
+              where artifact_version_id = $1
+              order by created_at desc, id desc`,
+            [artifactVersionId],
+          );
+          return rows.rows.map(mapAdvisoryAssessment);
         }),
       );
     },

@@ -24,7 +24,10 @@ import type {
   DocumentRecord,
   DomainEventRecord,
   EventPage,
+  GoalPerformance,
   GoalRecord,
+  AdvisoryAssessmentInput,
+  AdvisoryAssessmentRecord,
   MandateRecord,
   MetricView,
   SourceSpaceRecord,
@@ -49,7 +52,9 @@ import type {
 } from "../validation/schemas";
 import { MOCK_OWNER_PRINCIPAL_ID } from "../auth";
 import { hashOperationInput } from "../db/request-hash";
+import { aggregatePerformance } from "../performance/aggregate";
 import { storageBackendFromKey } from "../storage/keys";
+import { createHash } from "node:crypto";
 
 /**
  * Fictional demo agent principal for mock mode (all demo data is labelled and simulated).
@@ -69,6 +74,7 @@ const MOCK_EXECUTION_SUMMARIES: readonly SpaceViewExecutionSummary[] = [
     task_id: "sim-task-1",
     task_title: "Simulated due diligence (mock)",
     provider: "fireworks",
+    runtime_id: "fireworks-nexus",
     requested_model: "auto",
     model: "deepseek-v4p1-flash-1214-ultrafast",
     status: "completed",
@@ -86,6 +92,7 @@ const MOCK_EXECUTION_SUMMARIES: readonly SpaceViewExecutionSummary[] = [
     task_id: "sim-task-1",
     task_title: "Simulated due diligence (mock)",
     provider: "fireworks",
+    runtime_id: "fireworks-nexus",
     requested_model: "auto",
     model: "glm-5p3",
     status: "completed",
@@ -140,6 +147,7 @@ interface MockState {
   idempotency: Map<string, MockIdempotencyEntry>;
   documents: Map<string, DocumentRecord>;
   documentPages: Map<string, DocumentPageRecord[]>;
+  advisoryAssessments: Map<string, AdvisoryAssessmentRecord>;
   events: DomainEventRecord[];
   eventSeq: number;
 }
@@ -163,6 +171,7 @@ function getState(): MockState {
       idempotency: new Map(),
       documents: new Map(),
       documentPages: new Map(),
+      advisoryAssessments: new Map(),
       events: [],
       eventSeq: 0,
     };
@@ -1492,6 +1501,77 @@ function createMockStore(): SpaceCoordStore {
       return { events: page.map((event) => clone(event)), next_cursor: nextCursor };
     },
 
+    async recordAdvisoryAssessment(
+      artifactVersionId: string,
+      input: AdvisoryAssessmentInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<AdvisoryAssessmentRecord>> {
+      const state = getState();
+      // Mock mode holds no artifact versions (execution + review rows are live-store only), so
+      // an assessment has nothing to attach to and is refused rather than invented.
+      throw new StoreError(
+        "ARTIFACT_VERSION_NOT_FOUND",
+        "Artifact version not found or not visible.",
+        404,
+        { artifact_version_id: artifactVersionId, mode: "mock" },
+      );
+      void input;
+      void ctx;
+      void state;
+    },
+
+    async listAdvisoryAssessments(
+      artifactVersionId: string,
+    ): Promise<AdvisoryAssessmentRecord[] | null> {
+      void artifactVersionId;
+      return null;
+    },
+
+    async getGoalPerformance(goalId: string): Promise<GoalPerformance | null> {
+      const state = getState();
+      const goal = state.goals.get(goalId);
+      if (!goal) return null;
+      const spaces = [...state.sourceSpaces.values()].filter((s) => s.goal_id === goalId);
+      const mandates = [...state.mandates.values()].filter((m) => m.goal_id === goalId);
+      const events = state.events.filter((e) => e.goal_id === goalId);
+      const principals = [...state.principals.values()].map((p) => ({
+        id: p.id,
+        display_name: p.display_name,
+        principal_type: p.principal_type as "human" | "agent" | "system",
+      }));
+      // Mock mode holds no executions, artifact versions, acceptance decisions or verification
+      // runs (those are live-store rows; the simulated activity in the Space View is labelled
+      // and never enters this projection). Agents and humans are reported with zero activity
+      // rather than with invented numbers.
+      return aggregatePerformance({
+        goalId,
+        generatedAt: new Date().toISOString(),
+        backend: "mock",
+        simulated: true,
+        sourceSpaces: spaces.map((s) => ({ id: s.id, name: s.name })),
+        principals,
+        memberships: [],
+        mandates: mandates.map((m) => ({
+          id: m.id,
+          subject_principal_id: m.subject_principal_id,
+          source_space_id: m.source_space_id,
+          status: m.status,
+        })),
+        executions: [],
+        versions: [],
+        acceptances: [],
+        verificationRuns: [],
+        documents: [],
+        events: events.map((e) => ({
+          actor_principal_id: e.actor_principal_id,
+          actor_type: e.actor_type,
+          event_type: e.event_type,
+          occurred_at: e.occurred_at,
+        })),
+        evidence: [],
+      });
+    },
+
     async getSpaceView(goalId: string): Promise<SpaceViewProjection | null> {
       const state = getState();
       const goal = state.goals.get(goalId);
@@ -1730,6 +1810,7 @@ function createMockStore(): SpaceCoordStore {
         storage_key: input.storage_key,
         storage_backend: storageBackendFromKey(input.storage_key),
         content_sha256: input.content_sha256,
+        document_date: input.document_date ?? null,
         extraction_status: "pending",
         extraction_error: null,
         uploaded_by_principal_id: ctx.principalId,
@@ -1849,12 +1930,14 @@ function createMockStore(): SpaceCoordStore {
           const existing = byNumber.get(page.page_number);
           if (existing) {
             existing.extracted_text = page.extracted_text;
+            existing.text_sha256 = createHash("sha256").update(page.extracted_text, "utf8").digest("hex");
           } else {
             byNumber.set(page.page_number, {
               id: crypto.randomUUID(),
               document_id: documentId,
               page_number: page.page_number,
               extracted_text: page.extracted_text,
+              text_sha256: createHash("sha256").update(page.extracted_text, "utf8").digest("hex"),
               created_at: timestamp,
               simulated: true,
             });

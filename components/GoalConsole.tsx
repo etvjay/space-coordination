@@ -1511,6 +1511,19 @@ function ReviewAcceptancePanel({
   const [dossierBusy, setDossierBusy] = useState(false);
   const [dossierError, setDossierError] = useState<CommandFailure | null>(null);
   const [dossierNote, setDossierNote] = useState<string | null>(null);
+  const [assessments, setAssessments] = useState<
+    Record<
+      string,
+      {
+        summary: string;
+        findings: Array<{
+          criterion_title: string;
+          verdict: string;
+          rationale: string;
+        }>;
+      }
+    >
+  >({});
 
   async function act(
     key: string,
@@ -1557,9 +1570,79 @@ function ReviewAcceptancePanel({
         postCommand(`/api/v1/artifact-versions/${version.versionId}/verification-runs`, {}, session),
       (data) => {
         const result = data !== null && typeof data.result === "string" ? data.result : "recorded";
-        return `Verification ${result}.`;
+        const findings = data !== null && Array.isArray(data.findings) ? data.findings : [];
+        const integrity = findings.find(
+          (entry): entry is Record<string, unknown> =>
+            typeof entry === "object" &&
+            entry !== null &&
+            (entry as Record<string, unknown>).code === "EVIDENCE_INTEGRITY",
+        );
+        if (!integrity) return `Verification ${result}.`;
+        const pageText = Array.isArray(integrity.page_text) ? integrity.page_text : [];
+        const freshness = Array.isArray(integrity.freshness) ? integrity.freshness : [];
+        const mismatches = pageText.filter(
+          (page) =>
+            typeof page === "object" &&
+            page !== null &&
+            (page as Record<string, unknown>).status === "mismatch",
+        ).length;
+        const stale = freshness.filter(
+          (row) =>
+            typeof row === "object" &&
+            row !== null &&
+            (row as Record<string, unknown>).status === "stale",
+        ).length;
+        const undated = freshness.filter(
+          (row) =>
+            typeof row === "object" &&
+            row !== null &&
+            (row as Record<string, unknown>).status === "undated",
+        ).length;
+        return `Verification ${result}. Integrity: ${mismatches} page hash mismatch(es); freshness: ${stale} stale, ${undated} undated document(s).`;
       },
     );
+  }
+
+  async function assessSupport(version: ReviewVersion): Promise<void> {
+    const key = `advisory:${version.versionId}`;
+    setBusyKey(key);
+    setErrors((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    try {
+      const result = await postCommand(
+        `/api/v1/artifact-versions/${version.versionId}/support-assessments`,
+        {},
+        session,
+      );
+      if (!result.ok) {
+        setErrors((current) => ({ ...current, [key]: result }));
+        return;
+      }
+      const data = result.data ?? {};
+      const assessment = (data.assessment ?? {}) as {
+        summary?: unknown;
+        findings?: unknown;
+      };
+      const findings = Array.isArray(assessment.findings)
+        ? (assessment.findings as Array<Record<string, unknown>>).map((finding) => ({
+            criterion_title: String(finding.criterion_title ?? ""),
+            verdict: String(finding.verdict ?? "unclear"),
+            rationale: String(finding.rationale ?? ""),
+          }))
+        : [];
+      setAssessments((current) => ({
+        ...current,
+        [version.versionId]: {
+          summary: String(assessment.summary ?? "unclear"),
+          findings,
+        },
+      }));
+    } finally {
+      setBusyKey(null);
+    }
   }
 
   function decideVersion(version: ReviewVersion): void {
@@ -1677,6 +1760,15 @@ function ReviewAcceptancePanel({
                     >
                       Run verification
                     </button>
+                    <button
+                      type="button"
+                      className="btn quiet small"
+                      disabled={busyKey !== null}
+                      title="Advisory only: asks the model whether each quote supports its criterion. Never changes verification or acceptance."
+                      onClick={() => void assessSupport(version)}
+                    >
+                      Assess support (advisory)
+                    </button>
                   </div>
                   <div className="review-decide">
                     <select
@@ -1713,8 +1805,28 @@ function ReviewAcceptancePanel({
                       Record decision
                     </button>
                   </div>
+                  {assessments[key] !== undefined ? (
+                    <div className="review-dossier">
+                      <span className="small muted">
+                        Advisory support assessment: <strong>{assessments[key].summary}</strong>{" "}
+                        (model-assisted; does not change the verification result and never sets
+                        acceptance)
+                      </span>
+                      <ul className="small">
+                        {assessments[key].findings.map((finding, index) => (
+                          <li key={`${key}-adv-${index}`}>
+                            <strong>{finding.verdict}</strong> · {finding.criterion_title}:{" "}
+                            {finding.rationale}
+                          </li>
+                        ))}
+                      </ul>
+                    </div>
+                  ) : null}
                   {note !== undefined ? <OkNote>{note}</OkNote> : null}
                   {failure !== undefined ? <CommandError error={failure} /> : null}
+                  {errors[`advisory:${key}`] !== undefined ? (
+                    <CommandError error={errors[`advisory:${key}`]!} />
+                  ) : null}
                 </li>
               );
             })}

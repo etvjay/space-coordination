@@ -31,6 +31,7 @@ import type { z } from "zod";
 import { z as zod } from "zod";
 import { getSessionPrincipal, principalHasCapability, type SessionPrincipal } from "../auth";
 import { createFireworksClientFromEnv, type FireworksClient } from "../fireworks/client";
+import { resolveExecutionRuntime, RuntimeConfigError, type ExecutionRuntime } from "../runtime";
 import { getStore } from "../store";
 import {
   asExecutionStore,
@@ -58,6 +59,21 @@ import {
 } from "./http";
 import type { CommandHttpResult } from "./idempotency";
 import { runIdempotent } from "./idempotency";
+import { resolveDocumentStorage, type DocumentStorage } from "../storage";
+import {
+  runSupportAssessment,
+  SupportAssessmentOutputError,
+  SUPPORT_ASSESSMENT_NOTE,
+} from "../execution/support-assessment";
+
+/** Storage for verification-time re-hashing; null when storage is not configured (check reports it). */
+function verificationStorage(): DocumentStorage | null {
+  try {
+    return resolveDocumentStorage();
+  } catch {
+    return null;
+  }
+}
 
 // ---------------------------------------------------------------------------
 // Route-specific constants and request schemas
@@ -69,6 +85,10 @@ export const ACCEPTANCE_DECIDE_CAPABILITY = "acceptance.decide";
 
 /** POST bodies for these commands carry no client-supplied domain fields (doc 03 §4). */
 const emptyCommandBodySchema = zod.object({}).strict();
+/** POST .../executions accepts an optional runtime_id (default: SPACECOORD_RUNTIME, else fireworks-nexus). */
+const executionStartBodySchema = zod
+  .object({ runtime_id: zod.string().trim().min(1).max(64).optional() })
+  .strict();
 
 const acceptanceRequestBodySchema = zod
   .object({
@@ -82,6 +102,8 @@ const acceptanceRequestBodySchema = zod
 export interface ExecutionRouteDeps {
   store?: ExecutionStore;
   client?: FireworksClient;
+  /** Runtime adapter used for this request (tests inject one; production resolves from env). */
+  runtime?: ExecutionRuntime;
   principal?: SessionPrincipal;
 }
 
@@ -98,6 +120,15 @@ function toExecutionErrorHttpResult(
           message: error.message,
           ...(error.details === undefined ? {} : { details: error.details }),
         },
+        request_id: requestId,
+      },
+    };
+  }
+  if (error instanceof SupportAssessmentOutputError) {
+    return {
+      status: 502,
+      body: {
+        error: { code: error.code, message: error.message },
         request_id: requestId,
       },
     };
@@ -307,7 +338,7 @@ export async function startExecutionHandler(
     operation: "task.execute",
     capability: "task.execute",
     pathParams: { goalId, sourceSpaceId, taskId },
-    schema: emptyCommandBodySchema,
+    schema: executionStartBodySchema,
     principalOverride: deps.principal,
   });
   if (!started.ok) return started.response;
@@ -316,9 +347,21 @@ export async function startExecutionHandler(
   const storeResult = resolveStore(deps, requestId);
   if (!storeResult.ok) return storeResult.response;
 
-  const client =
-    deps.client ??
-    createFireworksClientFromEnv(); // 60 s total budget, 45 s per request, ≤3 attempts by default.
+  // Runtime adapter: the request may name one (runtime_id), else SPACECOORD_RUNTIME, else
+  // fireworks-nexus. The adapter carries the OpenAI-compatible client (60 s total budget,
+  // 45 s per request, ≤3 attempts by default) plus the runtime identity recorded on the row.
+  let runtime: ExecutionRuntime;
+  try {
+    runtime =
+      deps.runtime ??
+      resolveExecutionRuntime(process.env, (started.value.parsed as { runtime_id?: string }).runtime_id);
+  } catch (error) {
+    if (error instanceof RuntimeConfigError) {
+      return errorResponse(error.httpStatus, error.code, error.message, requestId, error.details);
+    }
+    throw error;
+  }
+  const client: FireworksClient = deps.client ?? runtime;
 
   const outcome = await runIdempotent(
     {
@@ -335,6 +378,7 @@ export async function startExecutionHandler(
         const result = await runDueDiligenceExecution({
           store: storeResult.store,
           client,
+          runtime,
           goalId,
           sourceSpaceId,
           taskId,
@@ -437,6 +481,7 @@ export async function runVerificationHandler(
           store: storeResult.store,
           artifactVersionId: versionId,
           ctx,
+          storage: verificationStorage(),
         });
         return {
           status: 201,
@@ -454,6 +499,95 @@ export async function runVerificationHandler(
             },
             events: eventSummaries(result.events),
             event: eventSummaries(result.events)[0],
+            request_id: requestId,
+          },
+        };
+      } catch (error) {
+        return toExecutionErrorHttpResult(error, requestId);
+      }
+    },
+  );
+
+  if (outcome.kind === "conflict") {
+    return errorResponse(
+      409,
+      ERROR_CODES.IDEMPOTENCY_KEY_REUSED,
+      outcome.message,
+      requestId,
+    );
+  }
+  return jsonResponse(
+    outcome.body,
+    outcome.status,
+    requestId,
+    outcome.kind === "replay" ? { "idempotent-replayed": "true" } : undefined,
+  );
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/artifact-versions/{versionId}/support-assessments
+// Advisory, model-assisted: does each quoted passage support its criterion? Recorded in
+// advisory_assessments, never in verification_runs; never changes verification; never accepts.
+// ---------------------------------------------------------------------------
+
+export async function runSupportAssessmentHandler(
+  request: Request,
+  versionId: string,
+  deps: ExecutionRouteDeps = {},
+): Promise<Response> {
+  const started = await startCommand(request, {
+    operation: "support_assessment.run",
+    capability: VERIFICATION_RUN_CAPABILITY,
+    pathParams: { versionId },
+    schema: emptyCommandBodySchema,
+    principalOverride: deps.principal,
+  });
+  if (!started.ok) return started.response;
+  const { requestId, idempotencyKey, principal, ctx } = started.value;
+
+  const storeResult = resolveStore(deps, requestId);
+  if (!storeResult.ok) return storeResult.response;
+
+  let runtime: ExecutionRuntime;
+  try {
+    runtime = deps.runtime ?? resolveExecutionRuntime(process.env);
+  } catch (error) {
+    if (error instanceof RuntimeConfigError) {
+      return errorResponse(error.httpStatus, error.code, error.message, requestId, error.details);
+    }
+    throw error;
+  }
+  const client: FireworksClient = deps.client ?? runtime;
+
+  const outcome = await runIdempotent(
+    {
+      principalId: principal.principalId,
+      operation: "support_assessment.run",
+      key: idempotencyKey,
+      requestHash: hashRequest("support_assessment.run", {
+        path: { versionId },
+        body: started.value.parsed,
+      }),
+    },
+    async (): Promise<CommandHttpResult> => {
+      try {
+        const result = await runSupportAssessment({
+          store: storeResult.store,
+          client,
+          runtime,
+          artifactVersionId: versionId,
+          ctx,
+        });
+        return {
+          status: 201,
+          body: {
+            data: {
+              assessment: result.assessment,
+              advisory: true,
+              sets_acceptance: false,
+              note: result.note,
+            },
+            events: eventSummaries([]),
             request_id: requestId,
           },
         };

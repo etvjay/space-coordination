@@ -9,6 +9,7 @@ export function GoalTabs({ goalId }: { goalId: string }) {
   const tabs = [
     { href: `/goals/${goalId}`, label: "Goal" },
     { href: `/goals/${goalId}/space-view`, label: "Space View" },
+    { href: `/goals/${goalId}/performance`, label: "Performance" },
     { href: `/goals/${goalId}/events`, label: "Events" },
   ];
   return (

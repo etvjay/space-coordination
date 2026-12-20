@@ -239,6 +239,34 @@ export async function uploadDocumentHandler(
     }
   }
 
+  // Optional document date (YYYY-MM-DD) printed on the document. Recorded so verification can
+  // report freshness (age at verification time) instead of assuming the document is current.
+  const rawDocumentDate = form.get("document_date");
+  let documentDate: string | null = null;
+  if (rawDocumentDate !== null && rawDocumentDate !== "") {
+    if (typeof rawDocumentDate !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(rawDocumentDate.trim())) {
+      return errorResponse(
+        422,
+        ERROR_CODES.VALIDATION_FAILED,
+        "document_date must be a YYYY-MM-DD date string when provided.",
+        requestId,
+        { field: "document_date" },
+      );
+    }
+    const trimmedDate = rawDocumentDate.trim();
+    const parsedDate = new Date(`${trimmedDate}T00:00:00Z`);
+    if (Number.isNaN(parsedDate.getTime()) || parsedDate.toISOString().slice(0, 10) !== trimmedDate) {
+      return errorResponse(
+        422,
+        ERROR_CODES.VALIDATION_FAILED,
+        "document_date is not a real calendar date.",
+        requestId,
+        { field: "document_date", document_date: trimmedDate },
+      );
+    }
+    documentDate = trimmedDate;
+  }
+
   const sha256 = createHash("sha256").update(bytes).digest("hex");
   const storage = storageForRequest(requestId);
   if (storage instanceof Response) return storage;
@@ -259,6 +287,7 @@ export async function uploadDocumentHandler(
     content_type: DOCUMENT_CONTENT_TYPE,
     byte_size: bytes.byteLength,
     content_sha256: sha256,
+    document_date: documentDate,
   });
   const ctx: CommandContext = {
     principalId: principal.principalId,
@@ -303,6 +332,7 @@ export async function uploadDocumentHandler(
             byte_size: bytes.byteLength,
             storage_key: storageKey,
             content_sha256: sha256,
+            document_date: documentDate,
           },
           ctx,
         );

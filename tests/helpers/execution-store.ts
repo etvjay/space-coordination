@@ -228,6 +228,7 @@ export function createExecutionTestStore(): ExecutionTestStore {
         task_id: task.id,
         principal_id: input.agent_principal_id,
         mandate_id: mandate.id,
+        runtime_id: input.runtime_id ?? "fireworks-nexus",
         provider: input.provider,
         model: input.model,
         status: "running",

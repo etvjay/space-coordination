@@ -46,6 +46,7 @@ import { z as zod } from "zod";
 import { DEMO_ORGANIZATION_ID, DEMO_OWNER_PRINCIPAL_ID } from "../auth";
 import { getConfig } from "../config";
 import { runDeterministicVerification, runDueDiligenceExecution, VERIFICATION_NOTE } from "../execution/orchestrator";
+import { resolveDocumentStorage } from "../storage";
 import { createFireworksClientFromEnv, type FireworksClient } from "../fireworks/client";
 import { getStore } from "../store";
 import {
@@ -380,6 +381,13 @@ export async function demoRunHandler(
           store: executionStore,
           artifactVersionId: result.artifact_version.id,
           ctx,
+          storage: (() => {
+            try {
+              return resolveDocumentStorage();
+            } catch {
+              return null;
+            }
+          })(),
         });
 
         const events: DomainEventRecord[] = [

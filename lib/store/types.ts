@@ -208,6 +208,8 @@ export interface SpaceViewExecutionSummary {
   task_id: string;
   task_title: string;
   provider: string;
+  /** Runtime adapter that served this execution (executions.runtime_id). */
+  runtime_id: string | null;
   requested_model: string;
   model: string | null;
   status: string;
@@ -282,6 +284,8 @@ export interface DocumentRecord {
   /** Derived from the storage_key prefix so the active backend is always explicit. */
   storage_backend: DocumentStorageBackend;
   content_sha256: string;
+  /** Document date printed on the document (YYYY-MM-DD) when the uploader recorded it; used for freshness checks. */
+  document_date: string | null;
   extraction_status: DocumentExtractionStatus;
   extraction_error: string | null;
   uploaded_by_principal_id: string;
@@ -298,6 +302,8 @@ export interface DocumentPageRecord {
   page_number: number;
   /** Matches the `document_pages.extracted_text` column in migration 001. */
   extracted_text: string;
+  /** sha256 of extracted_text recorded at extraction (migration 004); null for legacy rows. */
+  text_sha256: string | null;
   created_at: string;
   simulated: boolean;
 }
@@ -309,6 +315,8 @@ export interface DocumentCreateInput {
   byte_size: number;
   storage_key: string;
   content_sha256: string;
+  /** Optional document date (YYYY-MM-DD) printed on the document; used for freshness checks. */
+  document_date?: string | null;
 }
 
 export interface DocumentPageInput {
@@ -400,6 +408,161 @@ export class StoreError extends Error {
     this.httpStatus = httpStatus;
     this.details = details;
   }
+}
+
+/** Per-agent row of the goal performance view (see lib/performance/aggregate.ts for definitions). */
+export interface GoalPerformanceAgent {
+  principal_id: string;
+  display_name: string;
+  scope: {
+    source_space_ids: string[];
+    source_space_names: string[];
+    mandates_total: number;
+    mandates_active: number;
+  };
+  executions: {
+    total: number;
+    completed: number;
+    failed: number;
+    success_rate: number | null;
+    avg_duration_ms: number | null;
+    total_cost_usd: number;
+    total_input_tokens: number;
+    total_output_tokens: number;
+    models_served: string[];
+    runtimes_served: string[];
+  };
+  artifacts: {
+    versions_produced: number;
+    accepted: number;
+    revision_requested: number;
+    rejected: number;
+    pending_review: number;
+    acceptance_rate: number | null;
+  };
+  evidence_anchors_recorded: number;
+  last_active_at: string | null;
+}
+
+/** Per-human row of the goal performance view. */
+export interface GoalPerformanceHuman {
+  principal_id: string;
+  display_name: string;
+  roles: {
+    role: string;
+    scope: "goal" | "source_space";
+    source_space_id: string | null;
+    source_space_name: string | null;
+    status: string;
+  }[];
+  commands: { total: number; by_type: Record<string, number> };
+  acceptance_decisions: {
+    accepted: number;
+    revision_requested: number;
+    rejected: number;
+    total: number;
+  };
+  verifications_run: number;
+  documents_uploaded: number;
+  last_active_at: string | null;
+}
+
+export type SupportVerdict = "supports" | "partial" | "contradicts" | "unclear";
+
+export interface AdvisoryAssessmentFinding {
+  evidence_index: number;
+  criterion_id: string;
+  criterion_title: string;
+  verdict: SupportVerdict;
+  rationale: string;
+  quote_text: string;
+  document_id: string;
+  page_number: number;
+}
+
+/** A model-assisted, advisory support assessment of one artifact version (never an acceptance). */
+export interface AdvisoryAssessmentRecord {
+  id: string;
+  organization_id: string;
+  artifact_version_id: string;
+  runtime_id: string;
+  model: string;
+  summary: string;
+  findings: AdvisoryAssessmentFinding[];
+  created_by_principal_id: string;
+  created_at: string;
+  simulated: boolean;
+}
+
+export interface AdvisoryAssessmentInput {
+  runtime_id: string;
+  model: string;
+  summary: string;
+  findings: AdvisoryAssessmentFinding[];
+}
+
+/** GET /api/v1/goals/{goalId}/performance — who did what on this goal, and how it turned out. */
+export interface GoalPerformance {
+  goal_id: string;
+  generated_at: string;
+  backend: "mock" | "supabase";
+  simulated: boolean;
+  note: string;
+  agents: GoalPerformanceAgent[];
+  humans: GoalPerformanceHuman[];
+  totals: {
+    executions: number;
+    total_cost_usd: number;
+    artifact_versions: number;
+    accepted_versions: number;
+  };
+}
+
+/** Normalized rows a store hands to aggregatePerformance (lib/performance/aggregate.ts). */
+export interface PerformanceInput {
+  goalId: string;
+  generatedAt: string;
+  backend: "mock" | "supabase";
+  simulated: boolean;
+  sourceSpaces: { id: string; name: string }[];
+  principals: { id: string; display_name: string; principal_type: "human" | "agent" | "system" }[];
+  memberships: { principal_id: string; role: string; source_space_id: string | null; status: string }[];
+  mandates: { id: string; subject_principal_id: string; source_space_id: string; status: string }[];
+  executions: {
+    id: string;
+    principal_id: string;
+    status: string;
+    model: string;
+    runtime_id: string | null;
+    duration_ms: number | null;
+    input_tokens: number | null;
+    output_tokens: number | null;
+    cost_usd: number | null;
+    created_at: string;
+    finished_at: string | null;
+  }[];
+  versions: {
+    id: string;
+    created_by_principal_id: string;
+    execution_id: string | null;
+    status: string;
+    created_at: string;
+  }[];
+  acceptances: {
+    reviewer_principal_id: string;
+    decision: string;
+    artifact_version_id: string;
+    created_at: string;
+  }[];
+  verificationRuns: { created_by_principal_id: string; result: string }[];
+  documents: { uploaded_by_principal_id: string }[];
+  events: {
+    actor_principal_id: string | null;
+    actor_type: string;
+    event_type: string;
+    occurred_at: string;
+  }[];
+  evidence: { artifact_version_id: string }[];
 }
 
 export interface SpaceCoordStore {
@@ -506,6 +669,24 @@ export interface SpaceCoordStore {
   getDecisionDossier(goalId: string): Promise<DecisionDossierRecord | null>;
   listEvents(goalId: string, after: number, limit: number): Promise<EventPage>;
   getSpaceView(goalId: string): Promise<SpaceViewProjection | null>;
+  /**
+   * Who did what on this goal and how it turned out: per-agent execution and acceptance
+   * outcomes, per-human commands and decisions, each with the scope they held. Returns null
+   * when the goal does not exist (indistinguishable from missing, as everywhere else).
+   */
+  getGoalPerformance(goalId: string): Promise<GoalPerformance | null>;
+  /**
+   * Records a model-assisted, advisory support assessment for an artifact version. Separate
+   * from verification_runs on purpose: it never changes the deterministic verification result
+   * and never sets acceptance.
+   */
+  recordAdvisoryAssessment(
+    artifactVersionId: string,
+    input: AdvisoryAssessmentInput,
+    ctx: CommandContext,
+  ): Promise<CommandResult<AdvisoryAssessmentRecord>>;
+  /** Assessments for an artifact version, newest first; null when the version does not exist. */
+  listAdvisoryAssessments(artifactVersionId: string): Promise<AdvisoryAssessmentRecord[] | null>;
   /** Agent-execution summaries for the public activity feed (most recent first). Throws GOAL_NOT_FOUND (404). */
   listGoalExecutionSummaries(goalId: string, limit?: number): Promise<SpaceViewExecutionSummary[]>;
   /** The seeded live-demo task the public demo-run action executes, or null when absent. */
@@ -651,6 +832,8 @@ export interface ExecutionRecord {
   principal_id: string;
   mandate_id: string;
   provider: string;
+  /** Runtime adapter that served this execution (executions.runtime_id). */
+  runtime_id: string;
   /** Model recorded for the execution: the requested model while running, the served model once completed. */
   model: string;
   status: ExecutionStatus;
@@ -877,6 +1060,8 @@ export interface CreateExecutionInput {
   agent_principal_id: string;
   provider: string;
   model: string;
+  /** Runtime adapter id (e.g. "fireworks-nexus", "openai-compatible"); defaults to fireworks-nexus. */
+  runtime_id?: string;
   execution_mode: "inline" | "queued";
   /**
    * Public demo-run invariants, enforced atomically inside the createExecution transaction

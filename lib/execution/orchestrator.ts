@@ -40,6 +40,16 @@ import {
   type RubricCriterion,
 } from "../checks/index.ts";
 import { FireworksError, type FireworksClient } from "../fireworks/client.ts";
+import type { ExecutionRuntime } from "../runtime/types.ts";
+import {
+  assessDocumentFreshness,
+  checkDocumentBytesIntegrity,
+  checkPageTextIntegrity,
+  type DocumentBytesIntegrity,
+  type FreshnessAssessment,
+  type PageTextIntegrity,
+} from "../checks/integrity.ts";
+import type { DocumentStorage } from "../storage/index.ts";
 import { StoreError } from "../store/types.ts";
 import type {
   AcceptanceDecisionRecord,
@@ -95,6 +105,11 @@ function readStringArray(
 export interface RunExecutionDeps {
   store: ExecutionStore;
   client: FireworksClient;
+  /**
+   * Runtime adapter that owns `client`. When omitted the execution is recorded as the
+   * default Fireworks Nexus runtime (keeps unit tests that pass a bare client working).
+   */
+  runtime?: ExecutionRuntime;
   goalId: string;
   sourceSpaceId: string;
   taskId: string;
@@ -160,6 +175,11 @@ export async function runDueDiligenceExecution(
       { task_id: task.id },
     );
   }
+  const runtime = deps.runtime ?? {
+    id: "fireworks-nexus",
+    provider: EXECUTION_PROVIDER,
+  };
+  const runtimeId = runtime.id;
   const mandate = await store.getMandate(task.mandate_id);
   if (!mandate) {
     throw new StoreError("MANDATE_NOT_FOUND", "Mandate not found or not visible.", 404, {
@@ -212,6 +232,20 @@ export async function runDueDiligenceExecution(
       `Requested model "${client.model}" is not in the mandate's allowed_models list.`,
       422,
       { mandate_id: mandate.id, model: client.model, allowed_models: mandate.allowed_models },
+    );
+  }
+  // Cross-runtime federation: a mandate may pin its agent to specific runtime adapters via
+  // scope_json.allowed_runtimes (e.g. ["fireworks-nexus"]). Absent or empty means any runtime
+  // this deployment has configured.
+  const allowedRuntimes = Array.isArray(mandate.scope_json.allowed_runtimes)
+    ? mandate.scope_json.allowed_runtimes.filter((value): value is string => typeof value === "string")
+    : [];
+  if (allowedRuntimes.length > 0 && !allowedRuntimes.includes(runtimeId)) {
+    throw new StoreError(
+      "MANDATE_SCOPE_DENIED",
+      `Runtime "${runtimeId}" is not in the mandate's allowed_runtimes list.`,
+      422,
+      { mandate_id: mandate.id, runtime_id: runtimeId, allowed_runtimes: allowedRuntimes },
     );
   }
 
@@ -301,8 +335,9 @@ export async function runDueDiligenceExecution(
       task_id: task.id,
       mandate_id: mandate.id,
       agent_principal_id: mandate.subject_principal_id,
-      provider: EXECUTION_PROVIDER,
+      provider: runtime.provider,
       model: client.model,
+      runtime_id: runtime.id,
       execution_mode: EXECUTION_MODE_INLINE,
       ...(deps.demoRunBudget ? { demo_run_budget: deps.demoRunBudget } : {}),
     },
@@ -435,6 +470,12 @@ export interface VerificationDeps {
   ctx: CommandContext;
   /** Injectable ISO clock so started_at/completed_at are deterministic in tests. */
   now?: () => string;
+  /**
+   * Document storage, when available: the verification re-hashes the stored bytes of every
+   * cited document and compares against the sha256 recorded at upload. Omitted in unit tests
+   * and mock mode, where the check reports DOCUMENT_BYTES_UNAVAILABLE instead of passing.
+   */
+  storage?: DocumentStorage | null;
 }
 
 export interface VerificationOutcome {
@@ -471,6 +512,7 @@ export async function runDeterministicVerification(
     ),
   ];
   const pages: PageText[] = [];
+  const pageIntegrity: PageTextIntegrity[] = [];
   for (const documentId of citedDocumentIds) {
     const documentPages = await deps.store.getDocumentPages(documentId);
     for (const page of documentPages) {
@@ -479,8 +521,48 @@ export async function runDeterministicVerification(
         page_number: page.page_number,
         text: page.extracted_text,
       });
+      pageIntegrity.push(
+        checkPageTextIntegrity({
+          document_id: page.document_id,
+          page_number: page.page_number,
+          text: page.extracted_text,
+          recorded_sha256: page.text_sha256,
+        }),
+      );
     }
   }
+
+  // Integrity of the stored file (bytes re-hashed against the upload sha256) and freshness of
+  // each cited document, both computed for the documents this version actually cites.
+  const citedDocuments = context.goal_documents.filter((doc) => citedDocumentIds.includes(doc.id));
+  const bytesIntegrity: DocumentBytesIntegrity[] = [];
+  for (const doc of citedDocuments) {
+    let bytes: Uint8Array | null = null;
+    if (deps.storage) {
+      try {
+        bytes = await deps.storage.get(doc.storage_key);
+      } catch {
+        bytes = null;
+      }
+    }
+    bytesIntegrity.push(
+      checkDocumentBytesIntegrity({
+        document_id: doc.id,
+        recorded_sha256: doc.content_sha256,
+        bytes,
+      }),
+    );
+  }
+  const freshness: FreshnessAssessment[] = citedDocuments.map((doc) =>
+    assessDocumentFreshness({
+      document_id: doc.id,
+      document_date: doc.document_date,
+      at: startedAt,
+    }),
+  );
+  const integrityFailed =
+    pageIntegrity.some((p) => p.status === "mismatch") ||
+    bytesIntegrity.some((b) => b.status === "mismatch");
 
   // Verification rubric is the goal's frozen definition_of_done (criteria_revision): the same
   // rubric acceptance decisions reference, so coverage numbers are comparable across runs.
@@ -514,6 +596,9 @@ export async function runDeterministicVerification(
   let result: VerificationRunResult;
   if (!evaluation.version_check.passed) {
     result = "error";
+  } else if (integrityFailed) {
+    // The stored evidence changed after upload/extraction: nothing built on it can pass.
+    result = "failed";
   } else if (candidates.length === 0) {
     result = "inconclusive";
   } else if (evaluation.results.every((candidate) => candidate.valid)) {
@@ -532,6 +617,32 @@ export async function runDeterministicVerification(
     })),
     evaluation.completeness,
   ];
+  findings.push({
+    code: "EVIDENCE_INTEGRITY",
+    integrity_failed: integrityFailed,
+    page_text: pageIntegrity.map((p) => ({
+      document_id: p.document_id,
+      page_number: p.page_number,
+      status: p.status,
+      recorded_sha256: p.recorded_sha256,
+      computed_sha256: p.computed_sha256,
+    })),
+    document_bytes: bytesIntegrity.map((b) => ({
+      document_id: b.document_id,
+      status: b.status,
+      recorded_sha256: b.recorded_sha256,
+      computed_sha256: b.computed_sha256,
+    })),
+    freshness: freshness.map((f) => ({
+      document_id: f.document_id,
+      document_date: f.document_date,
+      age_days: f.age_days,
+      threshold_days: f.threshold_days,
+      status: f.status,
+    })),
+    note:
+      "Integrity re-hashes the stored page text against the hash recorded at extraction and, when storage is available, re-hashes the stored file against the sha256 recorded at upload. Freshness compares each cited document's recorded document_date with verification time. Neither proves the document is authentic beyond those hashes, and neither proves a quote supports the criterion it is attached to.",
+  });
   if (candidates.length === 0) {
     findings.push({
       code: VERIFICATION_INCONCLUSIVE_CODE,

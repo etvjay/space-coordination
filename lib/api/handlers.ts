@@ -16,6 +16,7 @@
 import type { z } from "zod";
 import { getSessionPrincipal, principalHasCapability, type SessionPrincipal } from "../auth";
 import { getConfig } from "../config";
+import { listExecutionRuntimes } from "../runtime";
 import { getStore } from "../store";
 import { StoreError } from "../store/types";
 import { asMembershipStore } from "../store/types";
@@ -442,6 +443,63 @@ export async function getSpaceViewHandler(request: Request, goalId: string): Pro
       return projection as unknown as Record<string, unknown> | null;
     },
   });
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/v1/goals/{goalId}/performance — who did what on this goal and how it turned out.
+// Public read, same contract as the Space View: rows only, rates over stated denominators.
+// ---------------------------------------------------------------------------
+
+export async function getGoalPerformanceHandler(request: Request, goalId: string): Promise<Response> {
+  return handleQuery(request, {
+    capability: "space_view.read",
+    publicRead: true,
+    notFoundCode: "GOAL_NOT_FOUND",
+    parse: () => parseGoalIdParam(goalId),
+    execute: async (id) => {
+      const performance = await getStore().getGoalPerformance(id);
+      return performance as unknown as Record<string, unknown> | null;
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/v1/artifact-versions/{versionId}/support-assessments — advisory assessments, newest
+// first. Public read, same contract as verification runs: advisory, never acceptance.
+// ---------------------------------------------------------------------------
+
+export async function listSupportAssessmentsHandler(
+  request: Request,
+  versionId: string,
+): Promise<Response> {
+  return handleQuery(request, {
+    capability: "space_view.read",
+    publicRead: true,
+    notFoundCode: "ARTIFACT_VERSION_NOT_FOUND",
+    parse: () => parseUuidParam("versionId", versionId),
+    execute: async (id) => {
+      const assessments = await getStore().listAdvisoryAssessments(id);
+      if (assessments === null) return null;
+      return {
+        artifact_version_id: id,
+        assessments,
+        advisory: true,
+        sets_acceptance: false,
+        note:
+          "Advisory only: model-assisted support judgements recorded separately from verification. They never change the deterministic verification result and never set acceptance.",
+      } as unknown as Record<string, unknown>;
+    },
+  });
+}
+
+// ---------------------------------------------------------------------------
+// GET /api/v1/runtimes — execution runtime adapters this deployment knows about.
+// Secret-free: ids, providers, labels, models, configured flags. Never a base URL key.
+// ---------------------------------------------------------------------------
+
+export async function listRuntimesHandler(request: Request): Promise<Response> {
+  const requestId = getRequestId(request);
+  return jsonResponse(listExecutionRuntimes(process.env), 200, requestId);
 }
 
 // ---------------------------------------------------------------------------

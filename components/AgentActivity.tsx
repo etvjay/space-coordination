@@ -148,6 +148,7 @@ function ExecutionRow({
     `execution ${execution.id}`,
     `task ${execution.task_id}`,
     `provider ${execution.provider}`,
+    `runtime ${execution.runtime_id ?? "not recorded"}`,
     `requested model ${execution.requested_model}`,
     `mode ${execution.execution_mode ?? "not recorded"}`,
     execution.artifact_version_id
