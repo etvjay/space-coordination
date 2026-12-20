@@ -121,3 +121,13 @@ export function LockIcon(props: IconProps) {
     </Icon>
   );
 }
+
+export function UserPlusIcon(props: IconProps) {
+  return (
+    <Icon {...props}>
+      <circle cx="10" cy="8" r="3.5" />
+      <path d="M3.5 19c0-3 2.9-5 6.5-5s6.5 2 6.5 5" />
+      <path d="M18 8v5M15.5 10.5h5" />
+    </Icon>
+  );
+}

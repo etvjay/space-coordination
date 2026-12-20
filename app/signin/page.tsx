@@ -212,6 +212,10 @@ export default function SignInPage() {
       )}
 
       <p className="small muted signin-demo-note">
+        New here? <Link href="/signup">Create an account</Link> — self-serve, provisions your
+        own workspace.
+      </p>
+      <p className="small muted signin-demo-note">
         Demo account: demo-owner@spacecoord.example (credentials are provided separately by the
         project maintainers; they are never committed to the repo)
       </p>

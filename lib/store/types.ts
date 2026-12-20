@@ -1003,3 +1003,41 @@ export function asExecutionStore(store: SpaceCoordStore): ExecutionStore | null 
   }
   return null;
 }
+
+// ---------------------------------------------------------------------------
+// Account provisioning (self-serve sign-up): narrow store seam, live store only.
+// ---------------------------------------------------------------------------
+
+export interface AccountProvisionInput {
+  /** Supabase Auth user id (auth.users.id) of the newly created account. */
+  auth_user_id: string;
+  /** Login email; stored for the provisioning response only, not in principals. */
+  email: string;
+  /** 1..160 chars, shown as the principal display name. */
+  display_name: string;
+}
+
+export interface AccountProvisionResult {
+  principal_id: string;
+  organization_id: string;
+  /** False when a principal already existed for this auth user (re-run of sign-up). */
+  created: boolean;
+}
+
+export interface AccountProvisioningStore extends SpaceCoordStore {
+  /**
+   * Creates (or returns, when it already exists) the organization + ACTIVE HUMAN principal
+   * for a Supabase auth user: one personal organization per signup, deterministic slug
+   * `ws-<auth_user_id prefix>`. The principal starts with NO memberships — lib/auth.ts
+   * grants it the single bootstrap capability `goal.create` until its first Goal Space.
+   */
+  provisionAccount(input: AccountProvisionInput): Promise<AccountProvisionResult>;
+}
+
+export function asAccountProvisioningStore(store: SpaceCoordStore): AccountProvisioningStore | null {
+  const candidate = store as Partial<AccountProvisioningStore>;
+  if (typeof candidate.provisionAccount === "function") {
+    return store as AccountProvisioningStore;
+  }
+  return null;
+}

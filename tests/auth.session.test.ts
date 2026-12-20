@@ -132,15 +132,19 @@ describe("lib/auth Supabase session verification (injected deps)", () => {
     expect(principal).toBeNull();
   });
 
-  it("a principal with no memberships authenticates with zero capabilities (denied everywhere)", async () => {
+  it("a principal with no memberships authenticates with the bootstrap capability goal.create only", async () => {
     const lonely: PrincipalLookupRow = { ...ACTIVE_OWNER, roles: [] };
     const principal = await getSessionPrincipal(
       bearerRequest(JWT_TOKEN),
       deps({ findPrincipalWithRoles: async () => lonely }),
     );
     expect(principal?.authenticated).toBe(true);
-    expect(principal?.capabilities).toEqual([]);
+    // Self-serve signup bootstrap: goal.create is granted so a fresh account can create its
+    // first Goal Space (which grants the owner membership); everything else stays denied.
+    expect(principal?.capabilities).toEqual(["goal.create"]);
+    expect(principalHasCapability(principal!, "goal.create")).toBe(true);
     expect(principalHasCapability(principal!, "goal.read")).toBe(false);
+    expect(principalHasCapability(principal!, "space.create")).toBe(false);
   });
 
   it("does not call the verifier for a non-JWT bearer token", async () => {

@@ -23,11 +23,12 @@
  * docs/implementation/03-api-and-command-contract.md §2, workers authenticate with a scoped
  * execution credential, not a human session.
  *
- * Honest limits: there is no sign-in UI in this scaffold; a human obtains a Supabase
- * access token through Supabase Auth directly (password grant / magic link) and presents
- * it as a Bearer token. Capability mapping is role-level and org-wide (no per-space
- * scoping yet): the memberships table carries the role, this file maps it to capability
- * strings. `owner` maps to the wildcard.
+ * Honest limits: sign-in and self-serve sign-up live at /signin and /signup (Supabase Auth
+ * password grant; POST /api/v1/auth/signup provisions the account), and a human can also
+ * obtain a Supabase access token directly. A fresh signup holds a single bootstrap grant
+ * (goal.create) until their first Goal Space grants them an owner membership. Capability
+ * mapping is role-level and org-wide (no per-space scoping yet): the memberships table
+ * carries the role, this file maps it to capability strings. `owner` maps to the wildcard.
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -327,7 +328,15 @@ export async function getSessionPrincipal(
           displayName: principal.display_name,
           simulated: false,
           authenticated: true,
-          capabilities: capabilitiesFromRoles(principal.roles),
+          capabilities:
+            capabilitiesFromRoles(principal.roles).length === 0
+              ? // Bootstrap grant for fresh self-serve signups: with no memberships yet the
+                // capability set would be empty and the first Goal Space could never be
+                // created (creating one is what grants the owner membership — live-store
+                // createGoal inserts it). goal.create is organization-scoped by the store
+                // (ctx.organizationId), so this grant cannot reach another tenant's data.
+                ["goal.create"]
+              : capabilitiesFromRoles(principal.roles),
         };
       }
     }

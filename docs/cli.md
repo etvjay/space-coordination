@@ -50,6 +50,10 @@ Exit codes: `0` success · `1` domain error (API error envelope on stderr, e.g.
 ## Auth
 
 ```bash
+# 0. No account yet? Create one (real Supabase Auth user + your own workspace), then you
+#    are signed in immediately. --name defaults to the email local part.
+node cli/spacecoord.mjs auth signup --email you@example.com --password '***' --env-file .env.local
+
 # 1. Real Supabase Auth session (email + password grant)
 node cli/spacecoord.mjs auth login --email you@example.com --password '***' \
   --env-file .env.local        # provides NEXT_PUBLIC_SUPABASE_URL + NEXT_PUBLIC_SUPABASE_ANON_KEY
@@ -67,8 +71,17 @@ node cli/spacecoord.mjs auth logout
 The session is saved to `~/.spacecoord/auth.json` (chmod 600; override with
 `SPACECOORD_AUTH_FILE`). The token is sent as `Authorization: Bearer <token>` on every
 mutating call. `auth login --demo` reads `SPACECOORD_DEMO_TOKEN` from the environment and only
-works when the server has `SPACECOORD_DEMO_SESSION_TOKEN` configured — the production
-deployment does not enable it; use the real Supabase account there.
+works when the server has `SPACECOORD_DEMO_SESSION_TOKEN` configured — that variable is
+currently still set on the production deployment (removal needs a human-approved
+`vercel env rm`); the real Supabase account is the primary path either way.
+
+`auth signup` calls `POST /api/v1/auth/signup` (no session required): the server creates
+the Supabase Auth user with the service-role key (never exposed to the client), provisions
+one personal organization + one human principal, then the CLI performs the same password
+grant as `auth login` and stores the session. A brand-new account holds exactly one
+capability — `goal.create` — until its first Goal Space is created, which grants the owner
+membership that unlocks the rest (tests/signup.pglite.test.ts pins this contract).
+Duplicate emails come back as `EMAIL_ALREADY_REGISTERED` (exit 1): use `auth login`.
 
 ## Command reference
 

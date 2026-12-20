@@ -456,6 +456,71 @@ describe("cli auth", () => {
     expect(err).toContain("SPACECOORD_DEMO_TOKEN");
   });
 
+  it("auth signup creates the account via the public API then signs in and saves the session", async () => {
+    const jwt = fakeJwt({ sub: "user-2", email: "new@example.com", exp: Math.floor(Date.now() / 1000) + 3600 });
+    const env = {
+      ...baseEnv(),
+      SPACECOORD_URL: "https://spacecoord.test",
+      SPACECOORD_SUPABASE_URL: "https://proj.supabase.co",
+      SPACECOORD_SUPABASE_ANON_KEY: "anon-key",
+    };
+    const { code, out, calls } = await cli(
+      ["auth", "signup", "--email", "new@example.com", "--password", "long enough pw"],
+      [
+        jsonResponse(
+          201,
+          {
+            data: {
+              principal_id: "10000000-0000-4000-8000-0000000000aa",
+              organization_id: "10000000-0000-4000-8000-0000000000bb",
+              workspace_name: "new's workspace",
+              email: "new@example.com",
+              created: true,
+            },
+          },
+        ),
+        jsonResponse(200, { access_token: jwt, refresh_token: "r2", expires_in: 3600, user: { email: "new@example.com" } }),
+      ],
+      env,
+    );
+    expect(code).toBe(0);
+    // Call 1: the public API signup (display_name defaults to the email local part).
+    expect(calls[0]!.url).toBe("https://spacecoord.test/api/v1/auth/signup");
+    expect(calls[0]!.headers.authorization).toBeUndefined();
+    expect(JSON.parse(String(calls[0]!.body))).toEqual({
+      email: "new@example.com",
+      password: "long enough pw",
+      display_name: "new",
+    });
+    // Call 2: the password grant, exactly like auth login.
+    expect(calls[1]!.url).toBe("https://proj.supabase.co/auth/v1/token?grant_type=password");
+    const saved = JSON.parse(readFileSync(authFile, "utf8"));
+    expect(saved.access_token).toBe(jwt);
+    expect(out).toContain("account created");
+    expect(out).toContain("new's workspace");
+  });
+
+  it("auth signup surfaces EMAIL_ALREADY_REGISTERED from the API (exit 1, nothing saved)", async () => {
+    const { code, err } = await cli(
+      ["auth", "signup", "--email", "taken@example.com", "--password", "long enough pw"],
+      [jsonResponse(409, { error: { code: "EMAIL_ALREADY_REGISTERED", message: "An account with this email already exists." } })],
+      { ...baseEnv(), SPACECOORD_URL: "https://spacecoord.test" },
+    );
+    expect(code).toBe(1);
+    expect(err).toContain("EMAIL_ALREADY_REGISTERED");
+    expect(existsSync(authFile)).toBe(false);
+  });
+
+  it("auth signup rejects a short password locally (exit 2)", async () => {
+    const { code, err } = await cli(
+      ["auth", "signup", "--email", "x@example.com", "--password", "short"],
+      [],
+      { ...baseEnv(), SPACECOORD_URL: "https://spacecoord.test" },
+    );
+    expect(code).toBe(2);
+    expect(err).toContain("8 characters");
+  });
+
   it("auth status verifies the session against /auth/v1/user and prints the principal", async () => {
     const jwt = fakeJwt({ sub: "user-1", email: "dev@example.com", exp: Math.floor(Date.now() / 1000) + 3600 });
     writeSession(jwt, "supabase_password");

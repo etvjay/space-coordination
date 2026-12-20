@@ -89,19 +89,25 @@ headless auth, `--json` envelopes, idempotency keys per mutation, clean exit cod
 reference with examples: **[`docs/cli.md`](docs/cli.md)**.
 
 ```bash
-node cli/spacecoord.mjs auth login --email you@example.com --password '***' --env-file .env.local
+node cli/spacecoord.mjs auth signup --email you@example.com --password '***' --env-file .env.local
 node cli/spacecoord.mjs goal show <goalId> --view --json     # public read (Space View)
 node cli/spacecoord.mjs demo --goal <goalId>                 # full chain: run → submit → verify → accept → dossier
 node cli/spacecoord.mjs dossier export --goal <goalId> --out dossier.md
 ```
 
-(`auth login --demo` exists for deployments that explicitly enable the shared demo credential
-via `SPACECOORD_DEMO_SESSION_TOKEN`; otherwise use the real Supabase account.)
+(`auth signup` creates the account — real Supabase Auth user plus your own workspace — and
+signs you in immediately; `auth login` signs into an existing account. `auth login --demo`
+exists for deployments that explicitly enable the shared demo credential via
+`SPACECOORD_DEMO_SESSION_TOKEN`.)
 
-### Sign-in and the owner console
+### Sign-up, sign-in and the owner console
 
-`/signin` exchanges an email + password for a real Supabase Auth access token (the same
-verification path the API uses server-side). Signed-in owners get the authoring console on each
+`/signup` is self-serve: it creates a real Supabase Auth account and provisions your own
+workspace (one personal organization + one human principal). A brand-new account holds
+exactly one capability — creating its first Goal Space — which grants the owner membership
+that unlocks everything else inside that goal. `/signin` exchanges an email + password for a
+real Supabase Auth access token (the same verification path the API uses server-side).
+Signed-in owners get the authoring console on each
 Goal Space: create Source Spaces and mandates, upload documents, create tasks and drive task
 transitions, each posting the real command with `Authorization: Bearer` and a fresh
 `Idempotency-Key`. Anonymous visitors keep the read-only public Space View and dossier.
@@ -210,8 +216,11 @@ answers `409 IDEMPOTENCY_KEY_REUSED`. Request bodies are strict: unknown fields 
   verified against Supabase Auth and mapped through `principals.auth_user_id` to an active human
   principal; capabilities come from the principal's active membership roles (`owner` → all).
   Verified live: a password-grant session performed a task transition (201); a forged token and
-  an anonymous request were both denied 401. There is no sign-in UI in this scaffold — tokens
-  come from Supabase Auth directly. Alternatively, for the buildathon demo, set
+  an anonymous request were both denied 401. Accounts are self-serve: `/signup` and
+  `spacecoord auth signup` create the Supabase Auth user through the public API (the
+  service-role key stays server-side) and provision the workspace; a fresh account gets the
+  single bootstrap capability `goal.create`, and creating its first Goal Space grants the
+  owner membership. Alternatively, for the buildathon demo, set
   `SPACECOORD_DEMO_SESSION_TOKEN` (unset by default): one **shared** demo credential mapping to
   the seeded demo owner, constant-time compare, never logged. Agent principals never
   authenticate through this path (doc 03 §2: workers use scoped execution credentials).

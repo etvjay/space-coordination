@@ -55,7 +55,7 @@ const GLOBAL_FLAGS = {
 };
 
 const GROUPS = {
-  auth: { description: "session credentials (login | status | logout)", subcommands: authCmd },
+  auth: { description: "session credentials (signup | login | status | logout)", subcommands: authCmd },
   goal: { description: "Goal Spaces (create | list | show)", subcommands: goalCmd },
   space: { description: "Source Spaces + agent mandates (create | mandate)", subcommands: spaceCmd },
   document: { description: "PDF upload + extraction (put | extract | show | list)", subcommands: documentCmd },

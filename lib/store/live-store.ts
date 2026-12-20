@@ -21,6 +21,9 @@ import { createHash } from "node:crypto";
 import type {
   AcceptanceDecisionInput,
   AcceptanceDecisionRecord,
+  AccountProvisionInput,
+  AccountProvisionResult,
+  AccountProvisioningStore,
   ArtifactRecord,
   ArtifactVersionContext,
   ArtifactVersionRecord,
@@ -1372,7 +1375,10 @@ function roundSeconds(value: string | number): number {
   return Math.round(Number(value) * 1000) / 1000;
 }
 
-function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
+/** The live store implements both the execution surface and self-serve account provisioning. */
+export interface LiveStore extends ExecutionStore, AccountProvisioningStore {}
+
+function buildLiveStore(resolveDb: () => DbClient): LiveStore {
   async function withDb<T>(
     operation: string,
     work: (db: DbClient) => Promise<T>,
@@ -1432,6 +1438,22 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
           const row = inserted.rows[0];
           if (!row) throw new Error("goal_spaces insert returned no row");
           const goal = mapGoal(row);
+          // The creator becomes the goal's owner (same row the seeder writes): capabilities
+          // are membership-derived, so without this a freshly signed-up principal could
+          // create a goal and then do nothing inside it. Idempotent via the partial unique
+          // index memberships_goal_scope_unique.
+          await tx.query(
+            `insert into memberships (
+               organization_id, goal_id, source_space_id, principal_id, role, status,
+               granted_by_principal_id
+             ) select $1, $2, null, $3, 'owner', 'active', $3
+              where not exists (
+                select 1 from memberships
+                 where goal_id = $2 and principal_id = $3
+                   and source_space_id is null and status = 'active' and role = 'owner'
+              )`,
+            [ctx.organizationId, goal.id, ctx.principalId],
+          );
           const event = await insertEvent(tx, {
             organizationId: ctx.organizationId,
             goalId: goal.id,
@@ -3643,6 +3665,56 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
         );
         return Number(result.rows[0]?.count ?? 0);
       });
+    },
+
+    /**
+     * Self-serve sign-up provisioning (POST /api/v1/auth/signup): one personal organization +
+     * ACTIVE HUMAN principal per Supabase auth user. Deterministic slug derived from the auth
+     * user id makes re-runs safe; an existing principal row is returned as-is (created: false).
+     */
+    async provisionAccount(
+      input: AccountProvisionInput,
+    ): Promise<AccountProvisionResult> {
+      return withDb("provisionAccount", (db) =>
+        db.transaction(async (tx) => {
+          const existing = await tx.query<{ id: string; organization_id: string }>(
+            "select id, organization_id from principals where auth_user_id = $1 limit 1",
+            [input.auth_user_id],
+          );
+          if (existing.rows[0]) {
+            return {
+              principal_id: existing.rows[0].id,
+              organization_id: existing.rows[0].organization_id,
+              created: false,
+            };
+          }
+
+          const organizationId = crypto.randomUUID();
+          const principalId = crypto.randomUUID();
+          // ^[a-z0-9][a-z0-9-]{1,62}$. Derived from the auth user id's RANDOM tail (v4 uuids
+          // put their randomness there): the leading bytes can repeat across issuers, and a
+          // shared prefix would collide on organizations_slug_unique (caught by the signup
+          // contract tests). Uniqueness still ultimately rests on the unique auth_user_id.
+          const slug = `ws-${input.auth_user_id.replace(/-/g, "").slice(-12)}`;
+          const workspaceName = `${input.display_name.trim().slice(0, 152)}'s workspace`;
+
+          await tx.query(
+            "insert into organizations (id, name, slug) values ($1, $2, $3)",
+            [organizationId, workspaceName, slug],
+          );
+          await tx.query(
+            `insert into principals (
+               id, organization_id, principal_type, display_name, auth_user_id, status
+             ) values ($1, $2, 'human', $3, $4, 'active')`,
+            [principalId, organizationId, input.display_name.trim(), input.auth_user_id],
+          );
+          return {
+            principal_id: principalId,
+            organization_id: organizationId,
+            created: true,
+          };
+        }),
+      );
     },
 
     async createDocument(

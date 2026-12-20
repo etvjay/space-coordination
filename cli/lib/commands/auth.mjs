@@ -1,11 +1,13 @@
 /**
  * spacecoord auth — session credentials.
  *
- * There is no sign-in UI in SpaceCoord by design: tokens come from Supabase Auth
- * (lib/auth.ts verifies the JWT against {SUPABASE_URL}/auth/v1/user). This command
- * performs the password grant for you and stores the session in
- * ~/.spacecoord/auth.json (chmod 600). Secrets arrive via flags-at-login (interactively
- * rare) or env/config file — never logged, never echoed.
+ * Tokens come from Supabase Auth (lib/auth.ts verifies the JWT against
+ * {SUPABASE_URL}/auth/v1/user); the browser has /signin and /signup for humans, and this
+ * command is the headless equivalent. `login` performs the password grant and stores the
+ * session in ~/.spacecoord/auth.json (chmod 600). `signup` creates the account through the
+ * public API (POST /api/v1/auth/signup: Supabase Auth user + your own workspace) and signs
+ * in immediately. Secrets arrive via flags-at-login (interactively rare) or env/config
+ * file — never logged, never echoed.
  */
 
 import { DomainError, UsageError } from "../errors.mjs";
@@ -128,6 +130,72 @@ export const login = {
     ctx.emit({
       email: session.email,
       kind: session.kind,
+      expires_at: sessionExpiresAt(session),
+      auth_file: ctx.config.authFile,
+    });
+  },
+};
+
+const HELP_SIGNUP = `spacecoord auth signup — create an account and sign in
+
+Usage:
+  spacecoord auth signup --email <email> --password <password> [--name <display name>]
+
+Creates a real account through the public API:
+  POST {SPACECOORD_URL}/api/v1/auth/signup   { email, password, display_name }
+
+The server creates the Supabase Auth user (service-role key stays server-side) and
+provisions your own workspace: one personal organization + one human principal. A new
+account holds exactly one capability — goal.create — until its first Goal Space is
+created, which grants the owner membership. --name defaults to the email local part.
+
+Then the same password grant as \`auth login\` runs and the session is saved.
+
+Errors: 409 EMAIL_ALREADY_REGISTERED (use auth login instead), 422 validation,
+429 rate limited. Global flags: --url --json --timeout --config --env-file --quiet`;
+
+export const signup = {
+  flags: { email: { value: true }, password: { value: true }, name: { value: true } },
+  help: HELP_SIGNUP,
+  async run(ctx, { flags }) {
+    const email = requiredString(flags, "email", "with --password to create the account");
+    const password = requiredString(flags, "password", "at least 8 characters");
+    if (password.length < 8) {
+      throw new UsageError("password must be at least 8 characters");
+    }
+    const displayName = optionalString(flags, "name") ?? email.split("@")[0];
+
+    const result = await ctx.client.request({
+      method: "POST",
+      path: "/api/v1/auth/signup",
+      body: { email, password, display_name: displayName },
+      auth: false,
+    });
+    const data = (result.body && result.body.data) || {};
+
+    const session = await loginWithPassword({
+      email,
+      password,
+      supabaseUrl: ctx.config.supabaseUrl,
+      anonKey: ctx.config.supabaseAnonKey,
+      fetchImpl: ctx.fetchImpl,
+    });
+    session.kind = "signup";
+    writeAuthFile(ctx.config.authFile, session);
+
+    ctx.human([
+      `account created for ${email}`,
+      `workspace: ${data.workspace_name ?? "your personal workspace"} (created=${String(data.created)})`,
+      data.principal_id ? `principal ${short(data.principal_id)} · organization ${short(data.organization_id)}` : null,
+      `logged in — session saved to ${ctx.config.authFile} (chmod 600)`,
+      `expires: ${describeExpiry(sessionExpiresAt(session))}`,
+    ].filter(Boolean));
+    ctx.emit({
+      email,
+      created: data.created ?? true,
+      principal_id: data.principal_id ?? null,
+      organization_id: data.organization_id ?? null,
+      workspace_name: data.workspace_name ?? null,
       expires_at: sessionExpiresAt(session),
       auth_file: ctx.config.authFile,
     });

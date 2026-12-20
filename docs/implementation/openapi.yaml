@@ -772,6 +772,70 @@ components:
         artifact_version: { $ref: '#/components/schemas/ArtifactVersion' }
         content: { type: object, additionalProperties: true }
 paths:
+  /auth/signup:
+    post:
+      summary: Self-serve account creation
+      description: >-
+        Creates a Supabase Auth user (admin API, server-side service-role key, email
+        pre-confirmed because the deployment sends no email) and provisions one personal
+        organization plus one ACTIVE HUMAN principal bound to the new auth_user_id. The
+        fresh principal holds no memberships; lib/auth.ts grants it exactly the bootstrap
+        capability goal.create, and creating its first Goal Space grants the owner
+        membership that unlocks the rest. No tokens are returned: sign in via the Supabase
+        password grant (POST {SUPABASE_URL}/auth/v1/token?grant_type=password) or the
+        /signin page. Best-effort in-memory per-IP throttle (5/hour per instance) in
+        front of Supabase's own signup limits.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [email, password, display_name]
+              properties:
+                email: { type: string, format: email, minLength: 3, maxLength: 254 }
+                password: { type: string, minLength: 8, maxLength: 200 }
+                display_name: { type: string, minLength: 1, maxLength: 160 }
+      responses:
+        '201':
+          description: >-
+            Account provisioned; data carries principal_id, organization_id,
+            workspace_name, email, created (false when the auth user was already
+            provisioned — idempotent re-run returns the existing rows)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '400':
+          description: "INVALID_JSON | EMPTY_BODY | VALIDATION_FAILED (details.issues)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "EMAIL_ALREADY_REGISTERED — Supabase user exists; sign in instead"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: "SIGNUP_RATE_LIMITED — too many attempts from this address (details: limit, window_minutes)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '501':
+          description: "SIGNUP_MOCK_UNSUPPORTED (mock mode) | BACKEND_NOT_CONFIGURED (no service-role key or non-provisioning store)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: "SIGNUP_PROVIDER_FAILED — Supabase admin call failed; nothing was provisioned"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR — provisioning failed after account creation; the half-created auth user is deleted best-effort so a retry is not wedged"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /goals:
     post:
       summary: Create a Goal Space
