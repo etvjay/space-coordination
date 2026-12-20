@@ -1,0 +1,146 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>SpaceCoord demo teleprompter — 3:30</title>
+<style>
+  :root { --bg:#0e1116; --panel:#161b22; --fg:#e6edf3; --muted:#9aa4b2; --accent:#7ee787; --warn:#f2cc60; --line:#30363d; }
+  * { box-sizing: border-box; }
+  body { margin:0; background:var(--bg); color:var(--fg); font: 19px/1.55 ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif; }
+  header { position: sticky; top:0; background:rgba(14,17,22,.96); border-bottom:1px solid var(--line); padding:10px 22px; display:flex; gap:18px; align-items:center; flex-wrap:wrap; }
+  #clock { font: 700 34px/1 ui-monospace, SFMono-Regular, Menlo, monospace; color:var(--accent); min-width:96px; }
+  button { background:var(--panel); color:var(--fg); border:1px solid var(--line); border-radius:8px; padding:8px 14px; font-size:15px; cursor:pointer; }
+  button:hover { border-color:var(--accent); }
+  .hint { color:var(--muted); font-size:14px; }
+  main { max-width: 960px; margin: 0 auto; padding: 18px 22px 80px; }
+  section { background:var(--panel); border:1px solid var(--line); border-radius:12px; padding:18px 22px; margin:16px 0; }
+  h1 { font-size: 26px; margin: 6px 0 0; }
+  h2 { font-size: 22px; margin: 0 0 4px; }
+  .time { float:right; color:var(--warn); font: 600 16px ui-monospace, monospace; }
+  .screen { color:var(--muted); margin: 4px 0 12px; }
+  .say { border-left: 4px solid var(--accent); padding: 2px 0 2px 14px; margin: 12px 0; }
+  .say p { margin: 8px 0; }
+  .do { border-left: 4px solid var(--warn); padding: 2px 0 2px 14px; margin: 10px 0; color:var(--fg); }
+  ul { margin: 6px 0 6px 20px; padding: 0; }
+  li { margin: 4px 0; }
+  code { background:#0b0f14; border:1px solid var(--line); border-radius:5px; padding:1px 6px; font-size:15px; }
+  a { color:#79c0ff; word-break: break-all; }
+  label.check { display:block; margin:6px 0; cursor:pointer; }
+  label.check input { margin-right:8px; transform: scale(1.25); }
+  .small { font-size:15px; color:var(--muted); }
+  .stop { color:#ff7b72; font-weight:600; }
+</style>
+</head>
+<body>
+<header>
+  <span id="clock">0:00</span>
+  <button id="toggle">Start timer</button>
+  <button id="reset">Reset</button>
+  <span class="hint">Target 3:30 · hard stop 5:00 · keep this window OFF the shared screen (second monitor or phone).</span>
+</header>
+<main>
+  <h1>SpaceCoord demo — recording sheet</h1>
+  <p class="small">Record inside HackerSquad (camera + mic). Speak in your own words, first person. No AI voiceover. Read the green lines, do the amber lines.</p>
+
+  <section>
+    <h2>Pre-flight <span class="time">before you press record</span></h2>
+    <label class="check"><input type="checkbox"> Browser window ~1600px wide, clean profile, no personal tabs, no email or keys visible.</label>
+    <label class="check"><input type="checkbox"> Signed in as the demo owner in this same browser profile (needed for the console shots: Run agent, Performance, Dossier). Check the account menu shows the demo owner, not a personal account.</label>
+    <label class="check"><input type="checkbox"> Tabs open in order: (1) landing <code>https://space-coordination-chi.vercel.app</code> (2) guest view <code>/view/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02</code> (3) performance <code>/goals/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02/performance</code> (4) dossier <code>/goals/acfcb6ef-bcf9-48e8-bd1e-2099a7b3cd02/dossier</code> (5) repo <code>https://github.com/etvjay/space-coordination</code>, Actions tab green.</label>
+    <label class="check"><input type="checkbox"> All five links return 200 (checked 2026-12-20 22:34 UTC; <code>/api/health</code> says <code>mode: live</code>).</label>
+    <label class="check"><input type="checkbox"> Mic level checked; notifications silenced (Do Not Disturb); camera + mic allowed in HackerSquad.</label>
+    <label class="check"><input type="checkbox"> Say your name and the project in the first five seconds, so the human speaker is unmistakable.</label>
+  </section>
+
+  <section>
+    <h2>Beat 1 — Problem + who <span class="time">0:00 – 0:30</span></h2>
+    <div class="screen">Screen: landing page, scroll slowly.</div>
+    <div class="say">
+      <p>"When an outcome depends on several people and AI systems, the hard part isn't generating the work. It's answering: who owns each deliverable, did the handoffs actually get resolved, and can I trust what the agent produced enough to sign my name under it."</p>
+      <p>"I built SpaceCoord for the person I know best: a project owner running a vendor evaluation across parallel human and agent workstreams, where every acceptance decision has to trace back to a source document. Chat threads don't give you that trace. This does."</p>
+      <p>"The numbers, split honestly: on a 23-page vendor legal document, one agent pass cost about a cent and landed in under five seconds, with eight quotes each tied to a page. An analyst finding the same quotes by hand takes far longer, and that's my estimate, not a measurement. Either way, the person stops searching and starts deciding."</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Beat 2 — Design, Nexus, coding agent, model <span class="time">0:30 – 1:10</span></h2>
+    <div class="screen">Screen: repo tab. README top, then Actions (green runs), then back to README.</div>
+    <div class="say">
+      <p>"I built this with an AI coding crew: Hermes Agent, routed through Fireworks Nexus Auto, was my build-time pair. It planned the schema, wrote the store, the API and the tests, with me reviewing every commit. The repo is public: 49 test files, 425 tests, CI green on every push."</p>
+      <p>"The stack is Next.js, Postgres on Supabase, no ORM, a runtime adapter registry with two adapters, and a deterministic evidence checker. And the app's own runtime inference also goes through Nexus Auto, server-side, open-weight models only."</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Beat 3 — Real run on screen <span class="time">1:10 – 2:40</span></h2>
+    <div class="screen">Screen: landing tab, click the real-document case link ("Pegasystems public DPA") or switch to the guest view tab.</div>
+    <div class="say">
+      <p>"This is a real vendor evaluation, on the vendor's own published document: Pegasystems' Data Processing Addendum, revised August 2024, 23 pages. No login. The guest view is public read-only. And anyone can go from guest to their own workspace at <code>/signup</code>, self-serve, no invite, straight into the owner console. A new account gets eight one-time recovery codes, so a forgotten password is recoverable without email."</p>
+    </div>
+    <div class="screen">Screen: owner console for this goal. Point at the Agent activity panel.</div>
+    <div class="say">
+      <p>"Here's the agent layer, running live on Fireworks Nexus Auto. Every execution shows the runtime that served it, the model that actually answered, the latency and the provider-reported cost. This goal's ledger keeps both runs: one failed honestly because the model's answer was cut off at the output limit, then I raised the budget and the next run passed."</p>
+    </div>
+    <div class="do">
+      Optional live click: press <b>Run the agent now</b> in the console, let the card land (~6 s). Costs about a cent. If you'd rather not spend a live call on camera, open the existing accepted run and say so.
+    </div>
+    <div class="say">
+      <p>"This isn't a canned demo. Clicking it triggers a real Nexus Auto inference call right now. The deterministic checker verified every evidence anchor against the document pages: a quote only counts if it occurs verbatim on the page it cites, and the stored page text and the document bytes still have to match the fingerprints recorded when they were extracted and uploaded. Nothing is auto-accepted. Acceptance stays a human decision."</p>
+    </div>
+    <div class="screen">Screen: switch to the Performance tab. Point at the agent row and the human row.</div>
+    <div class="say">
+      <p>"This is how you see whether the agent and the people actually did their job. Per agent: scope, executions, success rate, average time, provider-reported cost, models and runtimes that served it, artifacts accepted. Per human: roles, commands and acceptance decisions. Rates are blank when there's no data, never a fake zero."</p>
+    </div>
+    <div class="screen">Screen: switch to the Dossier tab. Scroll: executive summary, criteria with quotes, evidence warnings, human decisions.</div>
+    <div class="say">
+      <p>"And this is the part I care about most: the decision dossier. It composes only from accepted versions, plus an explicit list of what is still unresolved and any evidence warnings, like the stale document on this one. Verification flagged it: it's dated 2024, 871 days old, so it says so instead of pretending it's current. A separate advisory pass asks the model whether each quote really supports its criterion. It's recorded next to verification, it never changes the result, and it never sets acceptance."</p>
+      <p>"Every criterion shows the exact quote, the document, and the page number it came from. It says plainly that structural verification doesn't certify truth. The final decision stays human. That honesty is the product."</p>
+    </div>
+    <div class="screen">Screen: back to the repo tab briefly.</div>
+    <div class="say"><p>"Live demo, public repo, CI, honest limits, all linked from the README."</p></div>
+  </section>
+
+  <section>
+    <h2>Beat 4 — Favorite Nexus feature <span class="time">2:40 – 3:10</span></h2>
+    <div class="screen">Screen: calm frame, repo or dossier. Face in the corner camera.</div>
+    <div class="say">
+      <p>"My favorite feature about Fireworks Nexus is the Auto router. One endpoint, model 'auto', and it picks the right open-weight model per call. The same request in this build has been served by more than one open model on different runs, both returned clean structured output, both cost a fraction of a cent. I never had to pick a model or manage a fallback. The router just handled it, and the savings dashboard shows it."</p>
+      <p>"SpaceCoord: coordination and assurance for human-agent work. Thanks for watching."</p>
+    </div>
+  </section>
+
+  <section>
+    <h2>Do not say / do not show <span class="time">guardrails</span></h2>
+    <ul>
+      <li class="stop">No API keys, no email address, no billing page, no personal tabs.</li>
+      <li>Don't claim truth verification, legal compliance, or that the model "proves" anything. The line is: structural and integrity-bound checks, advisory assessment, human acceptance.</li>
+      <li>Don't claim the MCP server is on npm, or that the second runtime adapter is configured in production. Say: two adapters ship, this deployment configures Fireworks.</li>
+      <li>Don't mention email verification working on production (no mail provider is set; recovery codes are the reset path).</li>
+    </ul>
+  </section>
+
+  <section>
+    <h2>After you stop recording <span class="time">in HackerSquad</span></h2>
+    <ul>
+      <li>Watch back once: audio levels, no dead air over 3 s, no secrets on screen, human voice throughout.</li>
+      <li>Wait for processing, then <b>select</b> the take. Only the selected demo goes to judges, and changing it resets your readiness.</li>
+      <li>The consent line ("HackerSquad and Fireworks may use any demo recordings for promotional purposes, including takes you don't submit") is your call. Tick it only if you agree; it covers unsubmitted takes too.</li>
+      <li>Then Review step: tick the judging-partner consent if you agree, press Submit for judging, screenshot the timestamped receipt.</li>
+    </ul>
+  </section>
+</main>
+<script>
+  let t = 0, id = null;
+  const clock = document.getElementById("clock");
+  const toggle = document.getElementById("toggle");
+  function fmt(s){ const m = Math.floor(s/60); const r = s%60; return m + ":" + String(r).padStart(2,"0"); }
+  function tick(){ t += 1; clock.textContent = fmt(t); clock.style.color = t >= 300 ? "#ff7b72" : (t >= 210 ? "#f2cc60" : "#7ee787"); }
+  toggle.addEventListener("click", () => {
+    if (id === null) { id = setInterval(tick, 1000); toggle.textContent = "Pause"; }
+    else { clearInterval(id); id = null; toggle.textContent = "Resume"; }
+  });
+  document.getElementById("reset").addEventListener("click", () => { if (id) { clearInterval(id); id = null; } t = 0; clock.textContent = "0:00"; clock.style.color = "#7ee787"; toggle.textContent = "Start timer"; });
+</script>
+</body>
+</html>
