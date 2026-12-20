@@ -238,7 +238,8 @@ function clientIp(request: Request): string {
   return request.headers.get("x-real-ip")?.trim() || "unknown";
 }
 
-function withinRateLimit(ip: string, now: number): boolean {
+function withinRateLimit(scope: string, request: Request, now: number): boolean {
+  const ip = `${scope}:${clientIp(request)}`;
   const entry = attempts.get(ip);
   if (entry === undefined || entry.resetAt <= now) {
     attempts.set(ip, { count: 1, resetAt: now + RATE_WINDOW_MS });
@@ -419,7 +420,7 @@ export async function forgotPasswordHandler(
   const mock = mockUnsupported(resolved);
   if (mock) return mock;
   if (resolved.accountStore === null) return backendNotConfigured(resolved);
-  if (!withinRateLimit(clientIp(request), (deps.now ?? Date.now)())) {
+  if (!withinRateLimit("forgot", request, (deps.now ?? Date.now)())) {
     return errorResponse(429, ERROR_CODES.ACCOUNT_RATE_LIMITED, "Too many recovery attempts; try again later.", requestId, {
       limit: RATE_LIMIT,
       window_minutes: RATE_WINDOW_MS / 60000,
@@ -495,7 +496,7 @@ export async function resetPasswordHandler(
   if (mock) return mock;
   const accountStore = resolved.accountStore;
   if (accountStore === null) return backendNotConfigured(resolved);
-  if (!withinRateLimit(clientIp(request), (deps.now ?? Date.now)())) {
+  if (!withinRateLimit("reset", request, (deps.now ?? Date.now)())) {
     return errorResponse(429, ERROR_CODES.ACCOUNT_RATE_LIMITED, "Too many recovery attempts; try again later.", requestId, {
       limit: RATE_LIMIT,
       window_minutes: RATE_WINDOW_MS / 60000,
@@ -762,7 +763,7 @@ export async function resendVerificationHandler(
   if (mock) return mock;
   const accountStore = resolved.accountStore;
   if (accountStore === null) return backendNotConfigured(resolved);
-  if (!withinRateLimit(clientIp(request), (deps.now ?? Date.now)())) {
+  if (!withinRateLimit("resend", request, (deps.now ?? Date.now)())) {
     return errorResponse(429, ERROR_CODES.ACCOUNT_RATE_LIMITED, "Too many recovery attempts; try again later.", requestId, {
       limit: RATE_LIMIT,
       window_minutes: RATE_WINDOW_MS / 60000,
