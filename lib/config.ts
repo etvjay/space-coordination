@@ -11,7 +11,9 @@
  * document storage resolution. `LIVE_BACKEND_WIRED` is true, so a fully configured live
  * environment shows no mock banner. When DATABASE_URL is present but the database is
  * unreachable the live store fails closed with 503 — it never falls back to the mock store.
- * Session authentication is still a stub (live mode denies by default); see lib/auth.ts.
+ * Session authentication resolves real Supabase Auth users (lib/auth.ts verifies the JWT via
+ * /auth/v1/user); the shared demo credential is opt-in via SPACECOORD_DEMO_SESSION_TOKEN and
+ * stays disabled unless that env var is explicitly set.
  *
  * Secret values are never returned by `getConfig()` — only `*Configured` booleans — so the
  * object can be passed to client components safely.

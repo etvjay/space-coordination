@@ -15,7 +15,7 @@ import { createFireworksClient } from "../lib/fireworks/client";
 import type { FireworksTransport } from "../lib/fireworks/client";
 import { runDueDiligenceExecution } from "../lib/execution/orchestrator";
 import { createLiveStore } from "../lib/store/live-store";
-import { asExecutionStore, type CommandContext, type SpaceCoordStore } from "../lib/store/types";
+import { asExecutionStore, StoreError, type CommandContext, type SpaceCoordStore } from "../lib/store/types";
 import {
   createPgliteHarness,
   seedBasePrincipals,
@@ -191,29 +191,37 @@ describe("execution idempotency across process restarts (live store + orchestrat
     const firstVersionId = first.artifact_version.id;
     expect(handle.calls).toHaveLength(1);
 
-    // Same key, NEW process semantics (fresh ctx, in-memory route cache gone): the
-    // provider call is made again under the same provider idempotency key, and the
-    // recorded completion must be REPLAYED — same execution id, same version id, no
-    // duplicate rows, and never the masked EXECUTION_STATE_INVALID 409.
-    const second = await runDueDiligenceExecution({
-      store: narrowed,
-      client,
-      goalId: goal.id,
-      sourceSpaceId: space.id,
-      taskId: task.id,
-      ctx: context({ idempotencyKey: executionKey }),
+    // Same key, NEW process semantics (fresh ctx, in-memory route cache gone): the DB-level
+    // idempotency record for the execution replay must SHORT-CIRCUIT the orchestrator —
+    // Fireworks documents no provider-side generation idempotency, so re-issuing the call
+    // would risk a second billed generation. The honest answer is 409 IDEMPOTENCY_KEY_REUSED
+    // carrying the existing execution id; no provider call, no duplicate rows.
+    let secondError: unknown = null;
+    try {
+      await runDueDiligenceExecution({
+        store: narrowed,
+        client,
+        goalId: goal.id,
+        sourceSpaceId: space.id,
+        taskId: task.id,
+        ctx: context({ idempotencyKey: executionKey }),
+      });
+    } catch (error) {
+      secondError = error;
+    }
+    expect(secondError).toBeInstanceOf(StoreError);
+    const replayError = secondError as StoreError;
+    expect(replayError.code).toBe("IDEMPOTENCY_KEY_REUSED");
+    expect(replayError.httpStatus).toBe(409);
+    expect(replayError.details).toMatchObject({
+      execution_id: first.execution.id,
+      task_id: task.id,
     });
-    expect(second.kind).toBe("completed");
-    if (second.kind !== "completed") return;
-    expect(second.execution.id).toBe(first.execution.id);
-    expect(second.artifact_version.id).toBe(firstVersionId);
-    expect(handle.calls).toHaveLength(2); // provider retried idempotently...
-
-    // ...but the provider requests carry the SAME Idempotency-Key header (no re-billed work).
-    const headerOf = (call: unknown): string | undefined =>
-      (call as { headers?: Record<string, string> })?.headers?.["Idempotency-Key"];
-    expect(headerOf(handle.calls[0])).toBe(`spacecoord-exec-${first.execution.id}`);
-    expect(headerOf(handle.calls[1])).toBe(`spacecoord-exec-${second.execution.id}`);
+    // The load-bearing assertion: NO second provider call was issued.
+    expect(handle.calls).toHaveLength(1);
+    expect(
+      (handle.calls[0] as { headers?: Record<string, string> })?.headers?.["Idempotency-Key"],
+    ).toBe(`spacecoord-exec-${first.execution.id}`);
 
     const rows = await harness.db.query<{ executions: number; versions: number }>(
       `select

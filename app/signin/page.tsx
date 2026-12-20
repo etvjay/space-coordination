@@ -212,8 +212,8 @@ export default function SignInPage() {
       )}
 
       <p className="small muted signin-demo-note">
-        Demo account: demo-owner@spacecoord.example (credentials in the repo README are for the
-        deployed demo)
+        Demo account: demo-owner@spacecoord.example (credentials are provided separately by the
+        project maintainers; they are never committed to the repo)
       </p>
     </div>
   );

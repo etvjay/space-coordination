@@ -555,6 +555,7 @@ function mapTask(row: TaskRow): TaskRecord {
     acceptance_criteria: asTaskCriteria(row.acceptance_criteria),
     priority: row.priority as TaskRecord["priority"],
     status: row.status as TaskRecord["status"],
+    due_at: row.due_at === null ? null : iso(row.due_at),
     created_by_principal_id: row.created_by_principal_id,
     created_at: iso(row.created_at),
     updated_at: iso(row.updated_at),
@@ -1778,6 +1779,7 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
           const criteria = (input.acceptance_criteria ?? []).map((criterion) => ({
             id: criterion.id,
             title: criterion.title,
+            ...(criterion.description === undefined ? {} : { description: criterion.description }),
             mandatory: criterion.mandatory,
           }));
           // task_assignee_membership_guard (migration 001) is the assignee backstop; its
@@ -2433,6 +2435,24 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
               409,
               { request_id: requestId, state: current.state },
             );
+          }
+
+          // coordination_responses.artifact_version_id is an FK: without this explicit check a
+          // well-formed but unknown UUID would surface as 409 DATABASE_CONSTRAINT_VIOLATION
+          // (sqlstate 23503) instead of the 404 the contract promises.
+          if (input.artifact_version_id !== undefined) {
+            const versionResult = await tx.query<{ id: string }>(
+              "select id from artifact_versions where id = $1",
+              [input.artifact_version_id],
+            );
+            if (!versionResult.rows[0]) {
+              throw new StoreError(
+                "ARTIFACT_VERSION_NOT_FOUND",
+                "Artifact version not found or not visible.",
+                404,
+                { artifact_version_id: input.artifact_version_id },
+              );
+            }
           }
 
           const responseResult = await tx.query<CoordinationResponseRow>(
@@ -4064,14 +4084,23 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
           });
           if (idem.kind === "conflict") throw idempotencyConflict(operation);
           if (idem.kind === "replay") {
-            return idem.response as ExecutionCommandResult<ExecutionRecord>;
+            // DB-level replay (same key seen before, e.g. on a fresh serverless instance):
+            // flag it so the orchestrator skips the provider call instead of re-billing it.
+            return {
+              ...(idem.response as ExecutionCommandResult<ExecutionRecord>),
+              replayed: true,
+            };
           }
 
           // Execution requires the task and its mandate to live in the same Source Space
           // (executions_task_space_fk / executions_mandate_space_fk back this in SQL).
-          const taskResult = await tx.query<TaskRow>("select * from tasks where id = $1", [
-            input.task_id,
-          ]);
+          // FOR UPDATE serializes concurrent createExecution calls on the same task: the
+          // demo-run invariants below are checked after the lock is held, so a burst of
+          // parallel POSTs cannot all pass a stale count.
+          const taskResult = await tx.query<TaskRow>(
+            "select * from tasks where id = $1 for update",
+            [input.task_id],
+          );
           const task = taskResult.rows[0];
           if (!task) {
             throw new StoreError("TASK_NOT_FOUND", "Task not found or not visible.", 404, {
@@ -4095,6 +4124,47 @@ function buildLiveStore(resolveDb: () => DbClient): ExecutionStore {
               422,
               { mandate_id: mandate.id, task_id: task.id, source_space_id: task.source_space_id },
             );
+          }
+
+          // Public demo-run invariants, enforced under the task row lock taken above:
+          // the handler preconditions are a fast-fail, but only this check is race-safe.
+          // A concurrent burst now serializes here; the second request sees the first's
+          // running row (or spent budget) and gets the honest 409/429.
+          if (input.demo_run_budget) {
+            const { limit, window_hours } = input.demo_run_budget;
+            const windowHours = Number.isFinite(window_hours)
+              ? Math.max(1, Math.trunc(window_hours))
+              : 24;
+            const running = await tx.query<{ id: string }>(
+              "select id from executions where task_id = $1 and status = 'running' limit 1",
+              [task.id],
+            );
+            if (running.rows.length > 0) {
+              throw new StoreError(
+                "DEMO_RUN_ALREADY_RUNNING",
+                "A demo run is already in progress.",
+                409,
+                { task_id: task.id },
+              );
+            }
+            const usedResult = await tx.query<{ count: number | string }>(
+              `select count(*)::int as count
+                 from executions e
+                 join tasks t on t.id = e.task_id
+                where e.goal_id = $1
+                  and t.title = $2
+                  and e.created_at > now() - make_interval(hours => $3::int)`,
+              [task.goal_id, DEMO_RUN_TASK_TITLE, windowHours],
+            );
+            const used = Number(usedResult.rows[0]?.count ?? 0);
+            if (used >= limit) {
+              throw new StoreError(
+                "DEMO_RUN_BUDGET_EXCEEDED",
+                "Daily demo budget reached; try again later.",
+                429,
+                { limit, used, window_hours: windowHours },
+              );
+            }
           }
 
           const inserted = await tx.query<ExecutionRow>(

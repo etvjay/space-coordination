@@ -56,6 +56,21 @@ export const criterionSchema = z
   })
   .strict();
 
+/**
+ * Task rubric entry: the goal-criterion shape plus the optional `description` that
+ * TaskCriterion (lib/store/types.ts) and tasks.acceptance_criteria (jsonb) already carry.
+ * The live store persists and returns it, so the request schema must accept it too —
+ * otherwise the API could never round-trip a rubric note it displays.
+ */
+export const taskCriterionSchema = z
+  .object({
+    id: z.string().trim().min(1).max(100),
+    title: z.string().trim().min(1).max(300),
+    description: z.string().trim().min(1).max(1000).optional(),
+    mandatory: z.boolean(),
+  })
+  .strict();
+
 /** POST /api/v1/goals (openapi GoalCreate). */
 export const goalCreateSchema = z
   .object({
@@ -222,7 +237,7 @@ export const taskCreateSchema = z
     description: z.string().trim().max(10000).optional(),
     assignee_principal_id: uuidSchema.nullable().optional(),
     mandate_id: uuidSchema.optional(),
-    acceptance_criteria: z.array(criterionSchema).max(100).optional(),
+    acceptance_criteria: z.array(taskCriterionSchema).max(100).optional(),
     priority: z.enum(["low", "normal", "high", "urgent"]).optional(),
     due_at: z.string().datetime({ offset: true }).optional(),
   })
@@ -288,6 +303,7 @@ export const coordinationDeclineSchema = z
 export const artifactSubmitSchema = z.object({}).strict();
 
 export type TaskCreateInput = z.infer<typeof taskCreateSchema>;
+export type TaskCriterionInput = z.infer<typeof taskCriterionSchema>;
 export type DependencyCreateInput = z.infer<typeof dependencyCreateSchema>;
 export type MandateCreateInput = z.infer<typeof mandateCreateSchema>;
 export type CoordinationRespondInput = z.infer<typeof coordinationRespondSchema>;

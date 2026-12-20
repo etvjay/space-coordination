@@ -353,7 +353,11 @@ export type StoreErrorCode =
   | "TASK_STILL_BLOCKED"
   | "TASK_NOT_COMPLETABLE"
   | "DOSSIER_NOT_COMPOSABLE"
-  | "DOSSIER_SPACE_NOT_FOUND";
+  | "DOSSIER_SPACE_NOT_FOUND"
+  // Public demo-run invariants, enforced inside the createExecution transaction
+  // (2026-12-20 hardening: race-safe budget + single-in-flight guard).
+  | "DEMO_RUN_ALREADY_RUNNING"
+  | "DEMO_RUN_BUDGET_EXCEEDED";
 
 export class StoreError extends Error {
   readonly code: StoreErrorCode;
@@ -529,6 +533,13 @@ export interface TaskRecord {
   acceptance_criteria: TaskCriterion[];
   priority: "low" | "normal" | "high" | "urgent";
   status: TaskStatus;
+  /**
+   * Task due date (tasks.due_at, migration 001). Supplied by the client on task.create
+   * (taskCreateSchema.due_at) and persisted by both stores; null when unset. Optional on
+   * the interface only so test fixtures written before the field existed still typecheck —
+   * every record returned by a store carries it.
+   */
+  due_at?: string | null;
   created_by_principal_id: string;
   created_at: string;
   updated_at: string;
@@ -829,6 +840,15 @@ export interface CreateExecutionInput {
   provider: string;
   model: string;
   execution_mode: "inline" | "queued";
+  /**
+   * Public demo-run invariants, enforced atomically inside the createExecution transaction
+   * (the task row is locked FOR UPDATE first, so concurrent requests serialize):
+   *   - at most one running execution per task (DEMO_RUN_ALREADY_RUNNING, 409)
+   *   - at most `limit` demo runs per `window_hours` per goal (DEMO_RUN_BUDGET_EXCEEDED, 429)
+   * The handler-level preconditions stay as a fast-fail; this is the enforcement that closes
+   * the check-then-act race under concurrent bursts.
+   */
+  demo_run_budget?: { limit: number; window_hours: number };
 }
 
 export interface EvidenceRowInput {
@@ -897,6 +917,12 @@ export interface AcceptanceDecisionInput {
 export interface ExecutionCommandResult<T> {
   data: T;
   events: DomainEventRecord[];
+  /**
+   * True when the record was returned from the DB-level idempotency replay (same key already
+   * created this execution on an earlier process). The orchestrator must NOT re-run the
+   * provider call for a replayed execution — that would bill a second generation.
+   */
+  replayed?: boolean;
 }
 
 /**

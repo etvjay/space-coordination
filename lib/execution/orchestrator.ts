@@ -101,6 +101,12 @@ export interface RunExecutionDeps {
   ctx: CommandContext;
   /** Injectable clock (ms epoch) so tests measure duration deterministically. */
   now?: () => number;
+  /**
+   * When set, createExecution enforces the public demo-run invariants atomically inside its
+   * transaction (one running execution per task, N runs per window per goal). The handler's
+   * preconditions are only a fast-fail; this is the race-safe enforcement.
+   */
+  demoRunBudget?: { limit: number; window_hours: number };
 }
 
 export interface ExecutionCompletedOutcome {
@@ -298,9 +304,22 @@ export async function runDueDiligenceExecution(
       provider: EXECUTION_PROVIDER,
       model: client.model,
       execution_mode: EXECUTION_MODE_INLINE,
+      ...(deps.demoRunBudget ? { demo_run_budget: deps.demoRunBudget } : {}),
     },
     ctx,
   );
+
+  // DB-level idempotency replay (same key already created this execution on an earlier
+  // process): never re-issue the provider call for a replayed execution — that would bill
+  // a second generation. Surface the honest 409 so the caller re-reads the existing run.
+  if (created.replayed) {
+    throw new StoreError(
+      "IDEMPOTENCY_KEY_REUSED",
+      "This Idempotency-Key already created an execution for this task; the original run is not re-executed.",
+      409,
+      { execution_id: created.data.id, task_id: task.id },
+    );
+  }
 
   const wallStart = (deps.now ?? Date.now)();
   try {

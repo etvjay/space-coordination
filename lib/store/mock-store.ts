@@ -707,10 +707,12 @@ function createMockStore(): SpaceCoordStore {
         acceptance_criteria: (input.acceptance_criteria ?? []).map((criterion) => ({
           id: criterion.id,
           title: criterion.title,
+          ...(criterion.description === undefined ? {} : { description: criterion.description }),
           mandatory: criterion.mandatory,
         })),
         priority: input.priority ?? "normal",
         status: "draft",
+        due_at: input.due_at ?? null,
         created_by_principal_id: ctx.principalId,
         created_at: timestamp,
         updated_at: timestamp,

@@ -1,10 +1,34 @@
 openapi: 3.1.0
 info:
   title: Space Coordination API
-  version: 0.1.0-draft
+  version: 0.2.0
   description: >-
-    Draft API surface for the Space Coordination and Assurance MVP. This file is
-    a reference contract, not evidence that the routes already exist.
+    Contract for the /api/v1 surface of SpaceCoord, kept in step with the route files under
+    app/api/v1/** and the handlers in lib/api/**. Every response carries x-request-id and
+    cache-control: no-store; every mutating command additionally answers with
+    `idempotent-replayed: true` when it replays a recorded response for the same
+    Idempotency-Key. Error bodies are ALWAYS exactly
+    { error: { code, message, details? }, request_id } (components.schemas.Error, no extra
+    top-level keys — see lib/validation/schemas.ts errorResponseSchema, strict).
+
+    Mutating routes are POST-only; other methods answer 405 (command routes return
+    { error.code: METHOD_NOT_ALLOWED } from the handler, the remaining routes are answered
+    by the Next.js route export). Read routes answer the bare record (GET /goals/{goalId},
+    GET /documents/{documentId}) or { data, request_id } (GET /goals/{goalId}/dossier) —
+    the shapes below are the as-built ones, not a uniform envelope.
+
+    Authorization: every write requires a session principal holding the route capability
+    (403 FORBIDDEN with details.operation). Public reads are GET /goals/{goalId}/events,
+    GET /goals/{goalId}/space-view and GET /goals/{goalId}/dossier (security: []). The ONE
+    public write is POST /goals/{goalId}/demo-run — deliberately session-free, budget-capped
+    and idempotency-keyed; see that operation's description.
+
+    Store-level failures that can hit any live route: 503 BACKEND_UNAVAILABLE (database
+    unreachable), 503 BACKEND_NOT_CONFIGURED (no store resolved), 409
+    DATABASE_CONSTRAINT_VIOLATION (a database check/constraint rejected the write; mapped
+    from sqlstate 22*/23* and logged with the operation and code only). Guard failures raised
+    by database triggers surface as the specific code documented on the route, with
+    details.guard set to the trigger prefix.
 servers:
   - url: /api/v1
 security:
@@ -15,90 +39,738 @@ components:
       type: apiKey
       in: cookie
       name: session
+  headers:
+    IdempotentReplayed:
+      description: >-
+        Present with value "true" when the response replays the outcome recorded for this
+        Idempotency-Key (no second mutation, no second provider call).
+      schema: { type: string, enum: ['true'] }
   parameters:
     IdempotencyKey:
       name: Idempotency-Key
       in: header
       required: true
+      description: >-
+        Required on every mutating command. 8-128 visible ASCII characters
+        (lib/validation/schemas.ts idempotencyKeySchema). Same key + same request hash
+        replays the recorded response; same key + different hash answers
+        409 IDEMPOTENCY_KEY_REUSED. Missing → 400 IDEMPOTENCY_KEY_REQUIRED, malformed →
+        400 IDEMPOTENCY_KEY_INVALID.
       schema:
         type: string
         minLength: 8
         maxLength: 128
+        pattern: '^[\x21-\x7e]+$'
+    GoalId:
+      name: goalId
+      in: path
+      required: true
+      description: Goal Space UUID; a non-UUID answers 400 INVALID_PATH_PARAM.
+      schema: { type: string, format: uuid }
+    SourceSpaceId:
+      name: sourceSpaceId
+      in: path
+      required: true
+      description: Source Space UUID; a non-UUID answers 400 INVALID_PATH_PARAM.
+      schema: { type: string, format: uuid }
   schemas:
     Error:
       type: object
+      additionalProperties: false
       required: [error, request_id]
+      description: The only error envelope in the API (every status >= 400).
       properties:
         error:
           type: object
+          additionalProperties: false
           required: [code, message]
           properties:
-            code: { type: string }
+            code:
+              type: string
+              description: Stable error code (the codes are listed per operation below).
             message: { type: string }
-            details: { type: object, additionalProperties: true }
+            details:
+              type: object
+              additionalProperties: true
+              description: >-
+                Optional structured context. Recurring shapes: {goal_id}, {task_id},
+                {task_id, status}, {limit, used, window_hours}, {issues: [{path, message,
+                code}]}, {operation}, {allowed_methods}, {store_kind}, {max_bytes,
+                byte_size}, {field}, {code, message, execution_id, status, events}.
         request_id: { type: string, format: uuid }
+    EmptyCommandBody:
+      type: object
+      additionalProperties: false
+      description: >-
+        Commands that carry no client-supplied domain fields accept {} or an empty body
+        only; any property answers 422 VALIDATION_FAILED (zod .strict()).
+    Criterion:
+      type: object
+      additionalProperties: false
+      required: [id, title, mandatory]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 100 }
+        title: { type: string, minLength: 1, maxLength: 300 }
+        mandatory: { type: boolean }
+    TaskCriterion:
+      type: object
+      additionalProperties: false
+      description: >-
+        Task rubric entry — a Criterion plus the optional description that
+        tasks.acceptance_criteria (jsonb) and TaskCriterion (lib/store/types.ts) carry.
+      required: [id, title, mandatory]
+      properties:
+        id: { type: string, minLength: 1, maxLength: 100 }
+        title: { type: string, minLength: 1, maxLength: 300 }
+        description: { type: string, minLength: 1, maxLength: 1000 }
+        mandatory: { type: boolean }
     GoalCreate:
       type: object
+      additionalProperties: false
       required: [title, objective, definition_of_done]
       properties:
         title: { type: string, minLength: 1, maxLength: 200 }
         objective: { type: string, minLength: 1, maxLength: 10000 }
         constraints:
           type: array
-          items: { type: string }
+          maxItems: 50
+          items: { type: string, minLength: 1, maxLength: 1000 }
         definition_of_done:
           type: array
           minItems: 1
-          items:
-            type: object
-            required: [id, title, mandatory]
-            properties:
-              id: { type: string }
-              title: { type: string }
-              mandatory: { type: boolean }
+          maxItems: 100
+          items: { $ref: '#/components/schemas/Criterion' }
+          description: Criterion ids must be unique (422 on a duplicate id).
     Goal:
       type: object
-      required: [id, title, objective, status, created_at]
+      additionalProperties: false
+      required:
+        - id
+        - organization_id
+        - owner_principal_id
+        - title
+        - objective
+        - constraints
+        - definition_of_done
+        - criteria_revision
+        - status
+        - created_at
+        - updated_at
+        - simulated
       properties:
         id: { type: string, format: uuid }
+        organization_id: { type: string, format: uuid }
+        owner_principal_id: { type: string, format: uuid }
         title: { type: string }
         objective: { type: string }
+        constraints: { type: array, items: { type: string } }
+        definition_of_done: { type: array, items: { $ref: '#/components/schemas/Criterion' } }
+        criteria_revision: { type: string }
         status: { type: string, enum: [draft, active, paused, completed, archived] }
         created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        simulated: { type: boolean }
     SourceSpaceCreate:
       type: object
+      additionalProperties: false
       required: [name, purpose, responsibility_statement]
       properties:
         name: { type: string, minLength: 1, maxLength: 160 }
-        purpose: { type: string }
-        responsibility_statement: { type: string }
+        purpose: { type: string, minLength: 1, maxLength: 4000 }
+        responsibility_statement: { type: string, minLength: 1, maxLength: 4000 }
         parent_space_id: { type: [string, 'null'], format: uuid }
         context_policy: { type: object, additionalProperties: true }
     CoordinationRequestCreate:
       type: object
+      additionalProperties: false
       required: [goal_id, requester_space_id, target_space_id, type, title, description, required_output]
       properties:
         goal_id: { type: string, format: uuid }
         requester_space_id: { type: string, format: uuid }
-        target_space_id: { type: string, format: uuid }
+        target_space_id:
+          type: string
+          format: uuid
+          description: Must differ from requester_space_id (422 otherwise).
         type:
           type: string
           enum: [clarification, input_required, artifact_request, review_request, handoff, dependency_resolution, escalation]
-        title: { type: string, maxLength: 200 }
-        description: { type: string }
+        title: { type: string, minLength: 1, maxLength: 200 }
+        description: { type: string, minLength: 1, maxLength: 4000 }
         required_output: { type: object, additionalProperties: true }
         linked_objects: { type: object, additionalProperties: true }
+    Task:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - organization_id
+        - goal_id
+        - source_space_id
+        - title
+        - description
+        - assignee_principal_id
+        - mandate_id
+        - acceptance_criteria
+        - priority
+        - status
+        - due_at
+        - created_by_principal_id
+        - created_at
+        - updated_at
+        - simulated
+      properties:
+        id: { type: string, format: uuid }
+        organization_id: { type: string, format: uuid }
+        goal_id: { type: string, format: uuid }
+        source_space_id: { type: string, format: uuid }
+        title: { type: string }
+        description: { type: string }
+        assignee_principal_id: { type: [string, 'null'], format: uuid }
+        mandate_id: { type: [string, 'null'], format: uuid }
+        acceptance_criteria: { type: array, items: { $ref: '#/components/schemas/TaskCriterion' } }
+        priority: { type: string, enum: [low, normal, high, urgent] }
+        status:
+          type: string
+          enum: [draft, ready, in_progress, blocked, submitted, completed, canceled]
+        due_at: { type: [string, 'null'], format: date-time }
+        created_by_principal_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        simulated: { type: boolean }
+    Execution:
+      type: object
+      additionalProperties: false
+      description: >-
+        One durable execution row (executions table). `model` is the requested model while
+        running and the SERVED model once completed; `cost_usd` is the provider-reported
+        usage.cost only (never estimated).
+      required:
+        - id
+        - organization_id
+        - goal_id
+        - source_space_id
+        - task_id
+        - principal_id
+        - mandate_id
+        - provider
+        - model
+        - status
+        - execution_mode
+        - trace_id
+        - cost_usd
+        - duration_ms
+        - simulated
+        - created_at
+      properties:
+        id: { type: string, format: uuid }
+        organization_id: { type: string, format: uuid }
+        goal_id: { type: string, format: uuid }
+        source_space_id: { type: string, format: uuid }
+        task_id: { type: string, format: uuid }
+        principal_id: { type: string, format: uuid }
+        mandate_id: { type: string, format: uuid }
+        provider: { type: string }
+        model: { type: string }
+        status:
+          type: string
+          enum: [queued, running, completed, failed, canceled, timed_out]
+        execution_mode: { type: string, enum: [inline, queued] }
+        trace_id: { type: string }
+        provider_request_id: { type: [string, 'null'] }
+        input_tokens: { type: [integer, 'null'] }
+        output_tokens: { type: [integer, 'null'] }
+        cost_usd: { type: [number, 'null'] }
+        duration_ms: { type: [integer, 'null'] }
+        error_code: { type: [string, 'null'] }
+        error_message_safe: { type: [string, 'null'] }
+        started_at: { type: [string, 'null'], format: date-time }
+        finished_at: { type: [string, 'null'], format: date-time }
+        created_at: { type: string, format: date-time }
+        simulated: { type: boolean }
+    ArtifactVersion:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - artifact_id
+        - version_number
+        - content_type
+        - storage_key
+        - content_sha256
+        - created_by_principal_id
+        - execution_id
+        - status
+        - source_refs
+        - created_at
+        - submitted_at
+        - simulated
+      properties:
+        id: { type: string, format: uuid }
+        artifact_id: { type: string, format: uuid }
+        version_number: { type: integer, minimum: 1 }
+        content_type: { type: string }
+        storage_key: { type: string }
+        content_sha256: { type: string }
+        created_by_principal_id: { type: string, format: uuid }
+        execution_id: { type: [string, 'null'], format: uuid }
+        status:
+          type: string
+          enum: [draft, submitted, under_review, revision_requested, accepted, rejected]
+        source_refs:
+          type: array
+          items:
+            type: object
+            additionalProperties: false
+            required: [document_id, page_number]
+            properties:
+              document_id: { type: string, format: uuid }
+              page_number: { type: integer, minimum: 1 }
+              locator: { type: string }
+        created_at: { type: string, format: date-time }
+        submitted_at: { type: [string, 'null'], format: date-time }
+        simulated: { type: boolean }
+    VerificationResult:
+      type: string
+      enum: [passed, failed, inconclusive, error]
+    ExecutionErrorClass:
+      type: string
+      description: >-
+        Stable error class persisted on executions.error_code (never a stack trace, provider
+        secret or raw prompt). Surfaced as data.error.code on the 200 failed-execution
+        response of POST .../executions and as error.details.code on the demo-run 502.
+      enum:
+        - DUE_DILIGENCE_EMPTY_RUBRIC
+        - DUE_DILIGENCE_MALFORMED_JSON
+        - DUE_DILIGENCE_SCHEMA_INVALID
+        - EXECUTION_UNEXPECTED_ERROR
+        - FIREWORKS_BUDGET_EXHAUSTED
+        - FIREWORKS_CONFIG_INVALID
+        - FIREWORKS_EMPTY_OUTPUT
+        - FIREWORKS_HTTP_ERROR
+        - FIREWORKS_HTTP_RETRYABLE
+        - FIREWORKS_INCOMPLETE_OUTPUT
+        - FIREWORKS_INVALID_RESPONSE
+        - FIREWORKS_MISSING_API_KEY
+        - FIREWORKS_NETWORK_ERROR
+        - FIREWORKS_TIMEOUT
+    VerificationRun:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - artifact_version_id
+        - check_set_id
+        - check_set_revision
+        - result
+        - findings
+        - started_at
+        - completed_at
+        - created_by_principal_id
+        - created_at
+        - simulated
+      properties:
+        id: { type: string, format: uuid }
+        artifact_version_id: { type: string, format: uuid }
+        check_set_id: { type: string }
+        check_set_revision: { type: string }
+        result: { $ref: '#/components/schemas/VerificationResult' }
+        findings:
+          type: array
+          items: { type: object, additionalProperties: true }
+          description: >-
+            Per-candidate check outcomes (valid, failed_checks) plus the
+            evidence_completeness measurement. Outcomes only — never an acceptance.
+        started_at: { type: string, format: date-time }
+        completed_at: { type: string, format: date-time }
+        created_by_principal_id: { type: string, format: uuid }
+        created_at: { type: string, format: date-time }
+        simulated: { type: boolean }
+    AcceptanceDecision:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - artifact_version_id
+        - decision
+        - reviewer_principal_id
+        - criteria_revision
+        - reason
+        - verification_run_id
+        - created_at
+        - simulated
+      properties:
+        id: { type: string, format: uuid }
+        artifact_version_id: { type: string, format: uuid }
+        decision: { type: string, enum: [accepted, revision_requested, rejected] }
+        reviewer_principal_id: { type: string, format: uuid }
+        criteria_revision: { type: string }
+        reason: { type: string }
+        verification_run_id: { type: [string, 'null'], format: uuid }
+        created_at: { type: string, format: date-time }
+        simulated: { type: boolean }
+    DocumentExtractionStatus:
+      type: string
+      enum: [pending, processing, completed, failed, unsupported]
+    Document:
+      type: object
+      additionalProperties: false
+      required:
+        - id
+        - organization_id
+        - goal_id
+        - source_space_id
+        - original_filename
+        - content_type
+        - byte_size
+        - storage_key
+        - storage_backend
+        - content_sha256
+        - extraction_status
+        - extraction_error
+        - uploaded_by_principal_id
+        - page_count
+        - created_at
+        - simulated
+      properties:
+        id: { type: string, format: uuid }
+        organization_id: { type: string, format: uuid }
+        goal_id: { type: string, format: uuid }
+        source_space_id: { type: [string, 'null'], format: uuid }
+        original_filename: { type: string }
+        content_type: { type: string }
+        byte_size: { type: integer, minimum: 1 }
+        storage_key: { type: string }
+        storage_backend: { type: string, enum: [supabase, local_disk, mock_memory, unknown] }
+        content_sha256: { type: string }
+        extraction_status: { $ref: '#/components/schemas/DocumentExtractionStatus' }
+        extraction_error: { type: [string, 'null'] }
+        uploaded_by_principal_id: { type: string, format: uuid }
+        page_count: { type: integer, minimum: 0 }
+        created_at: { type: string, format: date-time }
+        simulated: { type: boolean }
+    DocumentPage:
+      type: object
+      additionalProperties: false
+      required: [id, document_id, page_number, extracted_text, created_at, simulated]
+      properties:
+        id: { type: string, format: uuid }
+        document_id: { type: string, format: uuid }
+        page_number: { type: integer, minimum: 1 }
+        extracted_text: { type: string }
+        created_at: { type: string, format: date-time }
+        simulated: { type: boolean }
+    Extraction:
+      type: object
+      additionalProperties: false
+      required: [mode, status, page_count, idempotent]
+      properties:
+        mode: { type: string, enum: [inline, qstash] }
+        status: { $ref: '#/components/schemas/DocumentExtractionStatus' }
+        page_count: { type: integer, minimum: 0 }
+        idempotent: { type: boolean }
+        fallback_from_qstash:
+          type: boolean
+          description: Present (true) when QStash dispatch failed and extraction ran inline instead.
+        error:
+          type: string
+          description: Present on POST /documents/{documentId}/extract when status is not completed.
+    EventType:
+      type: string
+      description: >-
+        Every domain event type emitted by the stores (lib/store/live-store.ts insertEvent /
+        lib/store/mock-store.ts appendEvent). The public demo-run chain emits
+        execution.created, execution.started, artifact.created, artifact_version.created,
+        evidence.recorded, execution.completed, artifact_version.submitted and
+        verification_run.recorded (or execution.failed when the provider/output fails).
+      enum:
+        - acceptance.decision.recorded
+        - artifact.created
+        - artifact_version.created
+        - artifact_version.submitted
+        - coordination_request.acknowledged
+        - coordination_request.created
+        - coordination_request.declined
+        - coordination_request.resolved
+        - coordination_request.responded
+        - dependency.created
+        - document.extraction_completed
+        - document.extraction_failed
+        - document.uploaded
+        - dossier.assembled
+        - evidence.recorded
+        - execution.completed
+        - execution.created
+        - execution.failed
+        - execution.started
+        - goal.created
+        - mandate.issued
+        - source_space.created
+        - task.blocked
+        - task.completed
+        - task.created
+        - task.transitioned
+        - task.unblocked
+        - verification_run.recorded
+    EventSummary:
+      type: object
+      additionalProperties: false
+      required: [event_id, event_seq, event_type]
+      description: Compact event reference carried in `events` arrays and `event`.
+      properties:
+        event_id: { type: string, format: uuid }
+        event_seq: { type: integer, minimum: 1 }
+        event_type: { $ref: '#/components/schemas/EventType' }
+    Event:
+      type: object
+      additionalProperties: true
+      required:
+        - event_id
+        - event_seq
+        - schema_version
+        - organization_id
+        - goal_id
+        - event_type
+        - aggregate_type
+        - aggregate_id
+        - trace_id
+        - data
+        - occurred_at
+        - recorded_at
+        - simulated
+      description: A full durable domain_events row (GET /goals/{goalId}/events).
+      properties:
+        event_id: { type: string, format: uuid }
+        event_seq: { type: integer, minimum: 1 }
+        schema_version: { type: string }
+        organization_id: { type: string, format: uuid }
+        goal_id: { type: string, format: uuid }
+        source_space_id: { type: [string, 'null'], format: uuid }
+        target_space_id: { type: [string, 'null'], format: uuid }
+        actor_principal_id: { type: [string, 'null'], format: uuid }
+        actor_type: { type: string, enum: [human, agent, system] }
+        event_type: { $ref: '#/components/schemas/EventType' }
+        aggregate_type: { type: string }
+        aggregate_id: { type: string, format: uuid }
+        trace_id: { type: string }
+        correlation_id: { type: [string, 'null'], format: uuid }
+        causation_id: { type: [string, 'null'], format: uuid }
+        idempotency_key: { type: [string, 'null'] }
+        visibility: { type: string, enum: [goal_participants, involved_spaces, private] }
+        data: { type: object, additionalProperties: true }
+        occurred_at: { type: string, format: date-time }
+        recorded_at: { type: string, format: date-time }
+        simulated: { type: boolean }
+    EventPage:
+      type: object
+      additionalProperties: false
+      required: [events, next_cursor]
+      properties:
+        events: { type: array, items: { $ref: '#/components/schemas/Event' } }
+        next_cursor: { type: [integer, 'null'] }
     CommandResponse:
       type: object
-      required: [data, request_id]
+      additionalProperties: false
+      required: [data, event, request_id]
+      description: >-
+        Single-event command envelope. `event` is the event recorded by the command; `data`
+        is the created/updated record (see each operation for its concrete record type).
       properties:
         data: { type: object, additionalProperties: true }
         event:
           type: object
+          additionalProperties: false
+          required: [event_id, event_seq]
           properties:
             event_id: { type: string, format: uuid }
-            event_seq: { type: integer }
+            event_seq: { type: integer, minimum: 1 }
         request_id: { type: string, format: uuid }
+    EventedResponse:
+      type: object
+      additionalProperties: false
+      required: [data, events, request_id]
+      description: >-
+        Multi-event command envelope used by the execution, verification, acceptance and
+        demo-run routes: every event recorded by the command, most recent last.
+      properties:
+        data: { type: object, additionalProperties: true }
+        events: { type: array, items: { $ref: '#/components/schemas/EventSummary' } }
+        event:
+          allOf:
+            - $ref: '#/components/schemas/EventSummary'
+          description: Primary event (the last recorded, or the first for verification/acceptance).
+        request_id: { type: string, format: uuid }
+    ExecutionStartData:
+      type: object
+      additionalProperties: false
+      required:
+        - execution
+        - artifact_version
+        - evidence_ids
+        - execution_mode
+        - provider
+        - simulated
+      properties:
+        execution: { $ref: '#/components/schemas/Execution' }
+        artifact_version:
+          description: Draft version produced by the run; null when the execution failed.
+          oneOf:
+            - $ref: '#/components/schemas/ArtifactVersion'
+            - type: 'null'
+        evidence_ids: { type: array, items: { type: string, format: uuid } }
+        execution_mode: { type: string, enum: [inline, queued] }
+        provider: { type: string }
+        error:
+          type: object
+          additionalProperties: false
+          description: Present only when the execution persisted status=failed.
+          required: [code, message]
+          properties:
+            code: { $ref: '#/components/schemas/ExecutionErrorClass' }
+            message: { type: string }
+        simulated: { type: boolean }
+    VerificationRunData:
+      type: object
+      additionalProperties: false
+      required: [verification_run, result, findings, completeness, sets_acceptance, note, simulated]
+      properties:
+        verification_run: { $ref: '#/components/schemas/VerificationRun' }
+        result: { $ref: '#/components/schemas/VerificationResult' }
+        findings: { type: array, items: { type: object, additionalProperties: true } }
+        completeness: { type: object, additionalProperties: true }
+        sets_acceptance: { type: boolean, const: false }
+        note: { type: string }
+        simulated: { type: boolean }
+    AcceptanceDecisionData:
+      type: object
+      additionalProperties: false
+      required: [acceptance_decision, artifact_version, reviewer, simulated]
+      properties:
+        acceptance_decision: { $ref: '#/components/schemas/AcceptanceDecision' }
+        artifact_version: { $ref: '#/components/schemas/ArtifactVersion' }
+        reviewer:
+          type: object
+          additionalProperties: false
+          required: [principal_id, principal_type]
+          properties:
+            principal_id: { type: string, format: uuid }
+            principal_type: { type: string, enum: [human, agent, system] }
+        simulated: { type: boolean }
+    DemoRunData:
+      type: object
+      additionalProperties: false
+      description: >-
+        Result of one public demo click: the real execution, the DRAFT version (submitted),
+        and the deterministic verification run. Acceptance is never recorded here.
+      required:
+        - execution
+        - artifact_version
+        - verification_run
+        - verification_result
+        - sets_acceptance
+        - note
+        - simulated
+      properties:
+        execution: { $ref: '#/components/schemas/Execution' }
+        artifact_version: { $ref: '#/components/schemas/ArtifactVersion' }
+        verification_run: { $ref: '#/components/schemas/VerificationRun' }
+        verification_result: { $ref: '#/components/schemas/VerificationResult' }
+        sets_acceptance: { type: boolean, const: false }
+        note: { type: string }
+        simulated: { type: boolean }
+    SpaceViewExecutionSummary:
+      type: object
+      additionalProperties: true
+      description: >-
+        One execution in the public activity feed. `model` is the SERVED model,
+        `requested_model` is always "auto" (the Fireworks Nexus Auto router picks per call).
+      required:
+        - id
+        - task_id
+        - task_title
+        - provider
+        - requested_model
+        - model
+        - status
+        - execution_mode
+        - cost_usd
+        - duration_ms
+        - artifact_version_id
+        - evidence_count
+        - verification_result
+        - simulated
+        - created_at
+      properties:
+        id: { type: string, format: uuid }
+        task_id: { type: string, format: uuid }
+        task_title: { type: string }
+        provider: { type: string }
+        requested_model: { type: string }
+        model: { type: [string, 'null'] }
+        status: { type: string }
+        execution_mode: { type: [string, 'null'] }
+        cost_usd: { type: [number, 'null'] }
+        duration_ms: { type: [integer, 'null'] }
+        artifact_version_id: { type: [string, 'null'], format: uuid }
+        evidence_count: { type: [integer, 'null'] }
+        verification_result: { type: [string, 'null'], enum: [passed, failed, null] }
+        simulated: { type: boolean }
+        created_at: { type: string, format: date-time }
+    SpaceViewAgentActivity:
+      type: object
+      additionalProperties: false
+      required: [executions, total_cost_usd, served_models, demo_run_available, demo_run_note]
+      properties:
+        executions:
+          type: array
+          description: Most recent first, capped at 20.
+          items: { $ref: '#/components/schemas/SpaceViewExecutionSummary' }
+        total_cost_usd: { type: number }
+        served_models: { type: array, items: { type: string } }
+        demo_run_available:
+          type: boolean
+          description: True only in live mode when the public demo-run action may be offered now.
+        demo_run_note:
+          type: string
+          description: Human-readable reason when demo_run_available is false.
+    SpaceView:
+      type: object
+      additionalProperties: true
+      required:
+        - goal_id
+        - generated_at
+        - backend
+        - simulated
+        - note
+        - goal
+        - topology
+        - coordination
+        - metrics
+        - event_cursor
+        - agent_activity
+      properties:
+        goal_id: { type: string, format: uuid }
+        generated_at: { type: string, format: date-time }
+        backend: { type: string, enum: [mock, supabase] }
+        simulated: { type: boolean }
+        note: { type: string }
+        goal: { type: object, additionalProperties: true }
+        topology: { type: object, additionalProperties: true }
+        coordination: { type: object, additionalProperties: true }
+        metrics: { type: object, additionalProperties: true }
+        event_cursor: { type: [integer, 'null'] }
+        agent_activity: { $ref: '#/components/schemas/SpaceViewAgentActivity' }
+    DecisionDossier:
+      type: object
+      additionalProperties: true
+      required: [artifact, artifact_version, content]
+      description: >-
+        Assembled dossier: the decision_dossier artifact + its submitted version + the stored
+        DecisionDossierContent (accepted_versions, criteria, unresolved, verification_runs,
+        human_decisions, limitations, disclaimer, markdown).
+      properties:
+        artifact: { type: object, additionalProperties: true }
+        artifact_version: { $ref: '#/components/schemas/ArtifactVersion' }
+        content: { type: object, additionalProperties: true }
 paths:
   /goals:
     post:
@@ -112,37 +784,89 @@ paths:
             schema: { $ref: '#/components/schemas/GoalCreate' }
       responses:
         '201':
-          description: Goal created
+          description: Goal created; data is the Goal record
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommandResponse' }
-        '400': { description: Invalid request }
-        '401': { description: Unauthenticated }
-        '403': { description: Not authorized }
-        '409': { description: Idempotency/state conflict }
+        '400':
+          description: "IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED — no valid session"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability goal.create (details.operation)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only (details.allowed_methods)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "IDEMPOTENCY_KEY_REUSED — same key, different body"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED — strict schema (details.issues: [{path, message, code}])"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR — no internal detail leaked"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /goals/{goalId}:
     get:
       summary: Read an authorized Goal Space
+      description: Returns the bare Goal record (no envelope). Session required.
       parameters:
-        - name: goalId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/GoalId'
       responses:
         '200':
-          description: Goal
+          description: Goal record
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Goal' }
-        '404': { description: Not found or not visible }
+        '400':
+          description: "INVALID_PATH_PARAM — goalId must be a UUID"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability goal.read"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND — not found or not visible"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /goals/{goalId}/source-spaces:
     post:
       summary: Create a Source Space
       parameters:
-        - name: goalId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/GoalId'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
@@ -151,83 +875,58 @@ paths:
             schema: { $ref: '#/components/schemas/SourceSpaceCreate' }
       responses:
         '201':
-          description: Source Space created
+          description: Source Space created; data is the SourceSpace record
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommandResponse' }
-        '403': { description: Not authorized }
-        '409': { description: State conflict }
-  /coordination-requests:
-    post:
-      summary: Create a cross-space coordination request
-      parameters:
-        - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema: { $ref: '#/components/schemas/CoordinationRequestCreate' }
-      responses:
-        '201':
-          description: Request created
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/CommandResponse' }
-        '403': { description: Not authorized }
-        '409': { description: State conflict }
-  /goals/{goalId}/source-spaces/{sourceSpaceId}/tasks:
-    post:
-      summary: Create a task in a Source Space (as-built P0 route; doc 03 mapping table)
-      parameters:
-        - name: goalId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
-        - name: sourceSpaceId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
-        - $ref: '#/components/parameters/IdempotencyKey'
-      requestBody:
-        required: true
-        content:
-          application/json:
-            schema:
-              type: object
-              additionalProperties: false
-              required: [title]
-              properties:
-                title: { type: string, minLength: 1, maxLength: 200 }
-                description: { type: string, maxLength: 10000 }
-                assignee_principal_id: { type: string, format: uuid, nullable: true }
-                mandate_id: { type: string, format: uuid }
-                acceptance_criteria:
-                  type: array
-                  items: { $ref: '#/components/schemas/Criterion' }
-                priority: { type: string, enum: [low, normal, high, urgent] }
-                due_at: { type: string, format: date-time }
-      responses:
-        '201':
-          description: Task created
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
           content:
             application/json:
-              schema: { $ref: '#/components/schemas/CommandResponse' }
-        '403': { description: Not authorized }
-        '404': { description: Goal or Source Space not found }
-        '409': { description: State conflict }
-        '422': { description: Validation failed }
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability space.create"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED | PARENT_SPACE_INVALID | PARENT_SPACE_DEPTH_EXCEEDED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /goals/{goalId}/source-spaces/{sourceSpaceId}/mandates:
     post:
       summary: Issue a mandate to an agent principal scoped to a Source Space
       parameters:
-        - name: goalId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
-        - name: sourceSpaceId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/GoalId'
+        - $ref: '#/components/parameters/SourceSpaceId'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
@@ -240,26 +939,232 @@ paths:
               properties:
                 subject_principal_id: { type: string, format: uuid }
                 scope_json: { type: object, additionalProperties: true }
-                allowed_operations: { type: array, items: { type: string } }
-                denied_operations: { type: array, items: { type: string } }
-                allowed_models: { type: array, items: { type: string } }
+                allowed_operations:
+                  type: array
+                  maxItems: 50
+                  items: { type: string, minLength: 1, maxLength: 100 }
+                denied_operations:
+                  type: array
+                  maxItems: 50
+                  items: { type: string, minLength: 1, maxLength: 100 }
+                allowed_models:
+                  type: array
+                  maxItems: 20
+                  items: { type: string, minLength: 1, maxLength: 200 }
                 expires_at: { type: string, format: date-time }
       responses:
         '201':
-          description: Mandate issued
+          description: Mandate issued; data is the Mandate record
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommandResponse' }
-        '403': { description: Not authorized }
-        '422': { description: Subject is not an agent principal }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability mandate.issue"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND | SOURCE_SPACE_NOT_FOUND | PRINCIPAL_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED | SOURCE_SPACE_GOAL_MISMATCH | MANDATE_SUBJECT_MUST_BE_AGENT"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /goals/{goalId}/source-spaces/{sourceSpaceId}/tasks:
+    post:
+      summary: Create a task in a Source Space (doc 03 mapping table)
+      parameters:
+        - $ref: '#/components/parameters/GoalId'
+        - $ref: '#/components/parameters/SourceSpaceId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [title]
+              properties:
+                title: { type: string, minLength: 1, maxLength: 200 }
+                description: { type: string, maxLength: 10000 }
+                assignee_principal_id: { type: [string, 'null'], format: uuid }
+                mandate_id: { type: string, format: uuid }
+                acceptance_criteria:
+                  type: array
+                  maxItems: 100
+                  items: { $ref: '#/components/schemas/TaskCriterion' }
+                priority: { type: string, enum: [low, normal, high, urgent] }
+                due_at: { type: string, format: date-time }
+      responses:
+        '201':
+          description: Task created (status draft); data is the Task record
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability task.create"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND | SOURCE_SPACE_NOT_FOUND | MANDATE_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED | SOURCE_SPACE_GOAL_MISMATCH | MANDATE_NOT_ACTIVE | MANDATE_SCOPE_DENIED | ASSIGNEE_NOT_MEMBER"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /goals/{goalId}/source-spaces/{sourceSpaceId}/tasks/{taskId}/executions:
+    post:
+      summary: Start a Due Diligence agent execution (inline, idempotency-keyed)
+      description: >-
+        Runs one real Fireworks Nexus Auto call INLINE (the request stays open until it
+        completes; server budget 60 s, ≤3 attempts) and records the durable execution row.
+        201 = completed: data.artifact_version is the DRAFT version, data.evidence_ids the
+        candidate evidence rows. 200 = the provider or the output validator failed: the
+        execution row is persisted status=failed with a stable error class in data.error and
+        data.artifact_version is null. 200 (not 5xx) is deliberate — the idempotency key is
+        consumed, so a same-key retry replays the failed execution instead of spending a
+        second provider call. This route never submits and never accepts.
+      parameters:
+        - $ref: '#/components/parameters/GoalId'
+        - $ref: '#/components/parameters/SourceSpaceId'
+        - name: taskId
+          in: path
+          required: true
+          description: Task UUID; a non-UUID answers 400 INVALID_PATH_PARAM.
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmptyCommandBody' }
+      responses:
+        '201':
+          description: Execution completed; draft artifact version + evidence recorded
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventedResponse' }
+        '200':
+          description: Execution persisted status=failed (data.artifact_version null, data.error set)
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventedResponse' }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability task.execute"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "TASK_NOT_FOUND | MANDATE_NOT_FOUND | GOAL_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED | TASK_NOT_EXECUTABLE | TASK_HAS_NO_MANDATE | MANDATE_NOT_ACTIVE | MANDATE_SCOPE_DENIED | TASK_RUBRIC_EMPTY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '501':
+          description: "EXECUTION_STORE_NOT_IMPLEMENTED — store lacks the ExecutionStore surface (details.store_kind)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: "BACKEND_UNAVAILABLE | BACKEND_NOT_CONFIGURED — live database unreachable/unconfigured"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /goals/{goalId}/dependencies:
     post:
       summary: Create a dependency; a required pending dependency blocks the dependent task
       parameters:
-        - name: goalId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/GoalId'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
         required: true
@@ -277,28 +1182,432 @@ paths:
       responses:
         '201':
           description: Dependency created (dependent task blocked when required and pending)
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommandResponse' }
-        '404': { description: Task or prerequisite not found }
-        '422': { description: Cycle or scope violation }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability dependency.create"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND | TASK_NOT_FOUND | PREREQUISITE_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED | DEPENDENCY_CYCLE | DEPENDENCY_SCOPE | DEPENDENCY_PREREQUISITE_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /goals/{goalId}/documents:
+    get:
+      summary: List the documents in a Goal Space
+      description: Session required (capability document.read). Returns { goal_id, documents } — no envelope.
+      parameters:
+        - $ref: '#/components/parameters/GoalId'
+      responses:
+        '200':
+          description: Documents for the goal, oldest first
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [goal_id, documents]
+                properties:
+                  goal_id: { type: string, format: uuid }
+                  documents: { type: array, items: { $ref: '#/components/schemas/Document' } }
+        '400':
+          description: "INVALID_PATH_PARAM — goalId must be a UUID"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability document.read"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    post:
+      summary: Upload a PDF into a Goal Space (multipart/form-data)
+      description: >-
+        Multipart upload; the `file` field is required and must be a PDF (application/pdf,
+        .pdf filename, %PDF- magic bytes, ≤ 10 MiB, non-empty). Extraction is dispatched with
+        the upload and reported in `extraction` (idempotent per goal + content_sha256).
+      parameters:
+        - $ref: '#/components/parameters/GoalId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          multipart/form-data:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [file]
+              properties:
+                file: { type: string, format: binary }
+                source_space_id:
+                  type: string
+                  format: uuid
+                  description: Optional owning Source Space; must belong to this goal (422 otherwise).
+      responses:
+        '201':
+          description: Document created and extraction dispatched
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, event, extraction, request_id]
+                properties:
+                  data: { $ref: '#/components/schemas/Document' }
+                  event:
+                    type: object
+                    additionalProperties: false
+                    required: [event_id, event_seq]
+                    properties:
+                      event_id: { type: string, format: uuid }
+                      event_seq: { type: integer, minimum: 1 }
+                  extraction: { $ref: '#/components/schemas/Extraction' }
+                  request_id: { type: string, format: uuid }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_CONTENT_TYPE | INVALID_MULTIPART"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability document.upload"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND | SOURCE_SPACE_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '413':
+          description: "FILE_TOO_LARGE — details {max_bytes, byte_size}"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED | UNSUPPORTED_FILE_TYPE | EMPTY_FILE | INVALID_PDF | SOURCE_SPACE_GOAL_MISMATCH"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: "STORAGE_WRITE_FAILED | STORAGE_READ_FAILED — document storage upstream rejected/failed"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: "STORAGE_NOT_CONFIGURED — no storage backend resolved (details.backend = \"none\")"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /documents/{documentId}:
+    get:
+      summary: Read a document and its extracted page text
+      description: Session required (capability document.read). Returns the Document record with `pages` added (no envelope).
+      parameters:
+        - name: documentId
+          in: path
+          required: true
+          description: Document UUID; a non-UUID answers 400 INVALID_PATH_PARAM.
+          schema: { type: string, format: uuid }
+      responses:
+        '200':
+          description: Document with extracted pages
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Document'
+                  - type: object
+                    required: [pages]
+                    properties:
+                      pages:
+                        type: array
+                        items: { $ref: '#/components/schemas/DocumentPage' }
+        '400':
+          description: "INVALID_PATH_PARAM"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability document.read"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "DOCUMENT_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /documents/{documentId}/extract:
+    post:
+      summary: (Re)run page extraction for a document (idempotent command)
+      description: >-
+        No request body is read (the body, if any, is ignored). 200 with
+        extraction.status completed/failed/unsupported and extraction.idempotent true when
+        the stored extraction was reused.
+      parameters:
+        - name: documentId
+          in: path
+          required: true
+          description: Document UUID; a non-UUID answers 400 INVALID_PATH_PARAM.
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      responses:
+        '200':
+          description: Extraction result
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, extraction, request_id]
+                properties:
+                  data: { $ref: '#/components/schemas/Document' }
+                  extraction: { $ref: '#/components/schemas/Extraction' }
+                  request_id: { type: string, format: uuid }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability document.extract"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "DOCUMENT_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: "STORAGE_WRITE_FAILED | STORAGE_READ_FAILED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: "STORAGE_NOT_CONFIGURED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /coordination-requests:
+    post:
+      summary: Create a cross-space coordination request
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/CoordinationRequestCreate' }
+      responses:
+        '201':
+          description: Request created (state open)
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '400':
+          description: "IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability coordination.create"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND | SOURCE_SPACE_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED | SPACE_NOT_IN_GOAL"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /coordination-requests/{requestId}/acknowledge:
     post:
-      summary: Acknowledge a request (open to acknowledged); empty body
+      summary: Acknowledge a request (open → acknowledged); empty body
       parameters:
         - name: requestId
           in: path
           required: true
           schema: { type: string, format: uuid }
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmptyCommandBody' }
       responses:
         '201':
           description: Request acknowledged
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommandResponse' }
-        '404': { description: Request not found }
-        '409': { description: Request not in open state }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability coordination.respond"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "COORDINATION_REQUEST_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "COORDINATION_REQUEST_NOT_ACKNOWLEDGEABLE | IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED — body must be {} (details.issues)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /coordination-requests/{requestId}/respond:
     post:
       summary: "Respond with note and/or artifact version; resolve: true closes the request"
@@ -321,13 +1630,52 @@ paths:
                 resolve: { type: boolean }
       responses:
         '201':
-          description: Response recorded (request resolved when resolve is true)
+          description: Response recorded (request resolved when resolve is true); data is the CoordinationResponse record
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommandResponse' }
-        '404': { description: Request not found }
-        '409': { description: Request not in an actionable state }
-        '422': { description: Neither response_text nor artifact_version_id supplied }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability coordination.respond"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "COORDINATION_REQUEST_NOT_FOUND | ARTIFACT_VERSION_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "COORDINATION_REQUEST_NOT_RESPONDABLE | IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED — neither response_text nor artifact_version_id supplied"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /coordination-requests/{requestId}/decline:
     post:
       summary: Decline a request with a reason (terminal state)
@@ -350,11 +1698,51 @@ paths:
       responses:
         '201':
           description: Request declined
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommandResponse' }
-        '404': { description: Request not found }
-        '409': { description: Request not in an actionable state }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability coordination.respond"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "COORDINATION_REQUEST_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "COORDINATION_REQUEST_NOT_DECLINABLE | IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /artifact-versions/{versionId}/submit:
     post:
       summary: Submit an exact draft version (becomes immutable); empty body
@@ -364,14 +1752,220 @@ paths:
           required: true
           schema: { type: string, format: uuid }
         - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmptyCommandBody' }
       responses:
         '201':
-          description: Version submitted
+          description: Version submitted; data is the ArtifactVersion record
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommandResponse' }
-        '404': { description: Version not found }
-        '409': { description: Version is not a draft }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability artifact.submit"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "ARTIFACT_VERSION_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "ARTIFACT_VERSION_NOT_SUBMITTABLE — version is not a draft | IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED — body must be {}"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /artifact-versions/{versionId}/verification-runs:
+    post:
+      summary: Run the deterministic check set and record a verification_run (never acceptance)
+      description: >-
+        Verification records check outcomes only: sets_acceptance is always false and the
+        note states that acceptance is a separate human-owned decision. The command succeeds
+        (201) even when the result is "failed" or "inconclusive".
+      parameters:
+        - name: versionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmptyCommandBody' }
+      responses:
+        '201':
+          description: Verification run recorded
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventedResponse' }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability verification.run"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "ARTIFACT_VERSION_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED — body must be {} | VALIDATION_FAILED (evidence scope guard)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '501':
+          description: "EXECUTION_STORE_NOT_IMPLEMENTED (details.store_kind)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: "BACKEND_UNAVAILABLE | BACKEND_NOT_CONFIGURED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /artifact-versions/{versionId}/acceptance:
+    post:
+      summary: Record a human acceptance decision on a submitted version
+      description: >-
+        The reviewer comes from the session, never the body. Agent principals are rejected
+        403 ACCEPTANCE_REVIEWER_NOT_HUMAN before the database trigger runs; the version must
+        be submitted or under_review (409 ARTIFACT_VERSION_STATE_INVALID) and a supplied
+        verification_run_id must belong to this exact version (422
+        ACCEPTANCE_VERIFICATION_MISMATCH).
+      parameters:
+        - name: versionId
+          in: path
+          required: true
+          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [decision, reason]
+              properties:
+                decision: { type: string, enum: [accepted, revision_requested, rejected] }
+                reason: { type: string, minLength: 1, maxLength: 4000 }
+                verification_run_id: { type: string, format: uuid }
+      responses:
+        '201':
+          description: Acceptance decision recorded; the version status advances to the decision outcome
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventedResponse' }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability acceptance.decide | ACCEPTANCE_REVIEWER_NOT_HUMAN (details.principal_type, operation)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "ARTIFACT_VERSION_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "ARTIFACT_VERSION_STATE_INVALID | IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED | ACCEPTANCE_VERIFICATION_MISMATCH"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '501':
+          description: "EXECUTION_STORE_NOT_IMPLEMENTED (details.store_kind)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '503':
+          description: "BACKEND_UNAVAILABLE | BACKEND_NOT_CONFIGURED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /tasks/{taskId}/transition:
     post:
       summary: "Task state machine transition (doc 02 §6 edges only: draft→ready, ready→in_progress, ready/in_progress→blocked, blocked→ready, in_progress→submitted, submitted→completed, in_progress→canceled)"
@@ -393,27 +1987,63 @@ paths:
                 status:
                   type: string
                   enum: [ready, in_progress, blocked, submitted, completed, canceled]
-                note: { type: string }
+                note: { type: string, minLength: 1, maxLength: 2000 }
       responses:
         '201':
-          description: Task transitioned; body is the updated task
+          description: Task transitioned; data is the updated Task record
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommandResponse' }
-        '404': { description: Task not found }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability task.transition"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "TASK_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '409':
-          description: "TASK_TRANSITION_INVALID (edge not permitted), TASK_STILL_BLOCKED (blocked→ready with a pending required dependency) or TASK_NOT_COMPLETABLE (submitted→completed without an accepted artifact version)"
+          description: "TASK_TRANSITION_INVALID (edge not permitted), TASK_STILL_BLOCKED (blocked→ready with a pending required dependency), TASK_NOT_COMPLETABLE (submitted→completed without an accepted artifact version) or IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /goals/{goalId}/dossier:
     post:
       summary: "Assemble the decision dossier export from ACCEPTED artifact versions only, plus explicit unresolved items (doc 10 §3F)"
       parameters:
-        - name: goalId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/GoalId'
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
-        required: true
+        required: false
         content:
           application/json:
             schema:
@@ -423,68 +2053,340 @@ paths:
                 source_space_id: { type: string, format: uuid }
       responses:
         '201':
-          description: Dossier artifact + version + full JSON content (deterministic markdown)
+          description: Dossier artifact + submitted version + full JSON content (deterministic markdown)
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
           content:
             application/json:
               schema: { $ref: '#/components/schemas/CommandResponse' }
-        '404': { description: Goal not found }
-        '409': { description: "DOSSIER_NOT_COMPOSABLE (no accepted versions)" }
-        '422': { description: "DOSSIER_SPACE_NOT_FOUND (no dossier Source Space in this goal)" }
-    get:
-      summary: Read the assembled decision dossier (public read)
-      parameters:
-        - name: goalId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
-      responses:
-        '200':
-          description: "Dossier record {artifact, artifact_version, content}"
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
           content:
             application/json:
-              schema: { type: object, additionalProperties: true }
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability dossier.assemble"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "DOSSIER_NOT_COMPOSABLE (no accepted versions) | IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "DOSSIER_SPACE_NOT_FOUND (no dossier Source Space in this goal) | VALIDATION_FAILED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+    get:
+      summary: Read the assembled decision dossier (public read)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/GoalId'
+      responses:
+        '200':
+          description: "Dossier record {data: {artifact, artifact_version, content}, request_id}"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [data, request_id]
+                properties:
+                  data: { $ref: '#/components/schemas/DecisionDossier' }
+                  request_id: { type: string, format: uuid }
+        '400':
+          description: "INVALID_PATH_PARAM"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — authenticated caller lacks capability dossier.read"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '404':
           description: "GOAL_NOT_FOUND or DOSSIER_NOT_FOUND (not assembled yet)"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
   /goals/{goalId}/events:
     get:
-      summary: Read durable events after a cursor
+      summary: Read durable events after a cursor (public read)
+      security: []
       parameters:
-        - name: goalId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
+        - $ref: '#/components/parameters/GoalId'
         - name: after
           in: query
+          description: Return events with event_seq > after (default 0).
           schema: { type: integer, minimum: 0 }
         - name: limit
           in: query
+          description: Page size (default 100).
           schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
       responses:
         '200':
           description: Ordered event page
           content:
             application/json:
-              schema:
-                type: object
-                required: [events, next_cursor]
-                properties:
-                  events:
-                    type: array
-                    items: { type: object, additionalProperties: true }
-                  next_cursor: { type: [integer, 'null'] }
-        '404': { description: Goal not found or not visible }
-  /goals/{goalId}/space-view:
-    get:
-      summary: Read the Space View projection
-      parameters:
-        - name: goalId
-          in: path
-          required: true
-          schema: { type: string, format: uuid }
-      responses:
-        '200':
-          description: Topology, coordination status, dependencies and health metrics
+              schema: { $ref: '#/components/schemas/EventPage' }
+        '400':
+          description: "INVALID_PATH_PARAM | VALIDATION_FAILED — query parameters are invalid (details.issues)"
           content:
             application/json:
-              schema: { type: object, additionalProperties: true }
-        '404': { description: Goal not found or not visible }
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — authenticated caller lacks capability event.read"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND — goal not found or not visible"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /goals/{goalId}/space-view:
+    get:
+      summary: Read the Space View projection (public read)
+      security: []
+      parameters:
+        - $ref: '#/components/parameters/GoalId'
+      responses:
+        '200':
+          description: Topology, coordination status, dependencies, metrics and the agent-activity feed
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SpaceView' }
+        '400':
+          description: "INVALID_PATH_PARAM"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — authenticated caller lacks capability space_view.read"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND — goal not found or not visible"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /goals/{goalId}/demo-run:
+    post:
+      summary: Public, budget-capped live demo execution (execute → submit → verify, never accept)
+      security: []
+      description: >-
+        The ONE public write on SpaceCoord: no session or capability check, by design, so a
+        stranger can trigger a real agent run from the Space View. Every other mutating route
+        still requires an authenticated principal with the right capability.
+
+        It COSTS MONEY: each click issues one real Fireworks Nexus Auto call (requested model
+        "auto"; the router picks the serving model per call). It is ATTRIBUTED to the seeded
+        demo owner (DEMO_OWNER_PRINCIPAL_ID in DEMO_ORGANIZATION_ID), so the goal's mandate
+        and scope checks still apply. It is BUDGET-CAPPED: SPACECOORD_DEMO_RUN_DAILY_LIMIT
+        executions per goal per 24 h (positive integer, default 20, minimum 1); over budget
+        answers 429 DEMO_RUN_BUDGET_EXCEEDED. A single in-flight execution on the demo task
+        blocks a second click (409 DEMO_RUN_ALREADY_RUNNING).
+
+        It NEVER ACCEPTS: the command executes the agent, stores the DRAFT artifact version,
+        submits that version and records a deterministic verification run
+        (sets_acceptance is always false). Acceptance stays a separate human-owned decision
+        on POST /artifact-versions/{versionId}/acceptance.
+
+        IDEMPOTENCY: the same Idempotency-Key replays the stored response with
+        `idempotent-replayed: true` and issues NO second Fireworks call. The idempotency
+        record is consulted BEFORE the preconditions, so a retry of a completed click still
+        replays the original 201 even when the budget is now spent or another run is in
+        flight. A key reused with a different body (or for a different goal) answers 409
+        IDEMPOTENCY_KEY_REUSED. Only responses with status < 400 are recorded: a 502
+        EXECUTION_FAILED is NOT replayed, so retrying that key runs again (the failed
+        execution row and its events remain visible in the activity feed).
+
+        The demo task is the task titled "Live demo — run the agent" (DEMO_RUN_TASK_TITLE)
+        and must be ready or in_progress. Events recorded by a successful click:
+        execution.created, execution.started, artifact.created (first version only),
+        artifact_version.created, evidence.recorded, execution.completed,
+        artifact_version.submitted, verification_run.recorded. A failed provider/output
+        validation persists the failed execution (execution.failed) and answers 502 with the
+        recorded events in error.details.events.
+      parameters:
+        - $ref: '#/components/parameters/GoalId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        description: Strictly empty — {} or no body. Any property answers 422 VALIDATION_FAILED.
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmptyCommandBody' }
+      responses:
+        '201':
+          description: >-
+            Demo run completed: real execution + submitted draft version + deterministic
+            verification run. data.sets_acceptance is always false.
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/EventedResponse'
+                  - type: object
+                    required: [data, events, request_id]
+                    properties:
+                      data: { $ref: '#/components/schemas/DemoRunData' }
+              example:
+                data:
+                  execution:
+                    id: 3f0c5c2e-8a2b-4a1e-9f6d-1b2c3d4e5f60
+                    status: completed
+                    provider: fireworks
+                    model: deepseek-v4p1-flash-1214-ultrafast
+                    cost_usd: 0.0042
+                    duration_ms: 8123
+                    simulated: false
+                  artifact_version:
+                    id: 7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                    version_number: 1
+                    status: submitted
+                  verification_run:
+                    id: 9a8b7c6d-5e4f-4a3b-9c2d-1e0f9a8b7c6d
+                    artifact_version_id: 7c1d2e3f-4a5b-4c6d-8e7f-9a0b1c2d3e4f
+                    result: passed
+                  verification_result: passed
+                  sets_acceptance: false
+                  note: Verification records deterministic check outcomes only.
+                  simulated: false
+                events:
+                  - event_id: 1b2c3d4e-5f60-4a1b-8c2d-3e4f5a6b7c8d
+                    event_seq: 41
+                    event_type: execution.created
+                request_id: 0f1e2d3c-4b5a-4968-8776-655443322110
+        '400':
+          description: "INVALID_PATH_PARAM (goalId not a UUID) | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error:
+                  code: IDEMPOTENCY_KEY_REQUIRED
+                  message: Idempotency-Key header is required for mutating commands.
+                request_id: 0f1e2d3c-4b5a-4968-8776-655443322110
+        '404':
+          description: "GOAL_NOT_FOUND (details {goal_id}) | DEMO_RUN_TASK_NOT_FOUND (details {goal_id})"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error:
+                  code: DEMO_RUN_TASK_NOT_FOUND
+                  message: No live demo task is staged on this goal.
+                  details:
+                    goal_id: 5d6e7f80-1a2b-4c3d-9e4f-5a6b7c8d9e0f
+                request_id: 0f1e2d3c-4b5a-4968-8776-655443322110
+        '405':
+          description: "METHOD_NOT_ALLOWED — POST only"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: >-
+            DEMO_RUN_TASK_NOT_READY (details {task_id, status}) | DEMO_RUN_ALREADY_RUNNING
+            (details {task_id}) | IDEMPOTENCY_KEY_REUSED (same key, different body)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error:
+                  code: DEMO_RUN_ALREADY_RUNNING
+                  message: A demo run is already in progress.
+                  details:
+                    task_id: 2a3b4c5d-6e7f-4a8b-9c0d-1e2f3a4b5c6d
+                request_id: 0f1e2d3c-4b5a-4968-8776-655443322110
+        '422':
+          description: "VALIDATION_FAILED — body must be {} (details.issues: [{path, message, code}])"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '429':
+          description: "DEMO_RUN_BUDGET_EXCEEDED — daily demo budget spent (details {limit, used, window_hours})"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error:
+                  code: DEMO_RUN_BUDGET_EXCEEDED
+                  message: Daily demo budget reached; try again later.
+                  details:
+                    limit: 20
+                    used: 20
+                    window_hours: 24
+                request_id: 0f1e2d3c-4b5a-4968-8776-655443322110
+        '500':
+          description: "INTERNAL_ERROR — no internal detail leaked"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '501':
+          description: "MOCK_UNSUPPORTED (deployment runs in mock mode) | BACKEND_NOT_CONFIGURED (store lacks ExecutionStore; details {store_kind})"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '502':
+          description: >-
+            EXECUTION_FAILED — the Fireworks call or output validation failed; the failed
+            execution row is persisted and the recorded events ride in
+            error.details.events (details {code, message, execution_id, status, events})
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+              example:
+                error:
+                  code: EXECUTION_FAILED
+                  message: The demo run did not complete; the Fireworks call or output validation failed.
+                  details:
+                    code: DUE_DILIGENCE_SCHEMA_INVALID
+                    message: The provider response did not satisfy the due-diligence schema.
+                    execution_id: 3f0c5c2e-8a2b-4a1e-9f6d-1b2c3d4e5f60
+                    status: failed
+                    events:
+                      - event_id: 1b2c3d4e-5f60-4a1b-8c2d-3e4f5a6b7c8d
+                        event_seq: 41
+                        event_type: execution.failed
+                request_id: 0f1e2d3c-4b5a-4968-8776-655443322110

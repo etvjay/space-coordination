@@ -121,7 +121,7 @@ npm run verify:fixtures  # extract the PDFs with unpdf and assert 1-based page a
 
 ### Full mode — Supabase env vars (names exact)
 
-Full mode is selected only when **all four** required variables are present:
+Full mode is selected only when **all five** required variables are present:
 
 | Variable | Required | Notes |
 |---|---|---|
@@ -129,6 +129,7 @@ Full mode is selected only when **all four** required variables are present:
 | `NEXT_PUBLIC_SUPABASE_ANON_KEY` | yes | public anon key |
 | `SUPABASE_SERVICE_ROLE_KEY` | yes | server-only, never bundled to the browser |
 | `FIREWORKS_API_KEY` | yes | server-only application runtime inference key |
+| `DATABASE_URL` | yes | direct Postgres connection for the live store (`lib/config.ts` `REQUIRED_FOR_LIVE` — the pooler URL for Supabase) |
 | `FIREWORKS_MODEL` | no — default `auto` | Nexus router model |
 | `NEXT_PUBLIC_APP_URL` | no — default `http://localhost:3000` | |
 | `FIREWORKS_BASE_URL` | no — default `https://api.fireworks.ai/inference/v1` | |

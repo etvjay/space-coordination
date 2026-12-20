@@ -52,6 +52,38 @@ export type IdempotentOutcome =
   | { kind: "replay"; status: number; body: unknown }
   | { kind: "conflict"; message: string };
 
+/** Single source of truth for the 409 IDEMPOTENCY_KEY_REUSED message. */
+export const IDEMPOTENCY_KEY_REUSED_MESSAGE =
+  "Idempotency-Key was already used with a different request body for this operation.";
+
+export type IdempotentPeek =
+  | { kind: "miss" }
+  | { kind: "replay"; status: number; body: unknown }
+  | { kind: "conflict"; message: string };
+
+/**
+ * Read-only lookup of a recorded idempotent outcome. Commands that run expensive or
+ * state-dependent preconditions BEFORE their mutation (the public demo-run checks task
+ * status, the running-execution guard and the daily budget first) use this to honour the
+ * idempotency promise: a retry of an already-completed key must return the recorded
+ * response, never a fresh 409/429 caused by the state the first call created.
+ */
+export function peekIdempotent(request: IdempotentRequest): IdempotentPeek {
+  const map = getMap();
+  const scopedKey = `${request.principalId}:${request.operation}:${request.key}`;
+  const now = (request.now ?? Date.now)();
+  const existing = map.get(scopedKey);
+  if (!existing) return { kind: "miss" };
+  if (now - existing.createdAt >= TTL_MS) {
+    map.delete(scopedKey);
+    return { kind: "miss" };
+  }
+  if (existing.requestHash !== request.requestHash) {
+    return { kind: "conflict", message: IDEMPOTENCY_KEY_REUSED_MESSAGE };
+  }
+  return { kind: "replay", status: existing.status, body: existing.body };
+}
+
 export async function runIdempotent(
   request: IdempotentRequest,
   execute: () => Promise<CommandHttpResult>,
@@ -65,11 +97,7 @@ export async function runIdempotent(
     if (now - existing.createdAt >= TTL_MS) {
       map.delete(scopedKey);
     } else if (existing.requestHash !== request.requestHash) {
-      return {
-        kind: "conflict",
-        message:
-          "Idempotency-Key was already used with a different request body for this operation.",
-      };
+      return { kind: "conflict", message: IDEMPOTENCY_KEY_REUSED_MESSAGE };
     } else {
       return { kind: "replay", status: existing.status, body: existing.body };
     }

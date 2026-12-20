@@ -105,6 +105,16 @@ export function resolveConfig({ flags, env = process.env }) {
 
   const url = (pick("url", "SPACECOORD_URL") ?? fileConfig.url ?? DEFAULT_URL).replace(/\/+$/, "");
 
+  // The bearer token is attached to every request this CLI makes: never send it over
+  // plaintext HTTP to a remote host (security audit F6). Plain http stays allowed for
+  // localhost development only.
+  const isLocalHttp = /^http:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/i.test(url);
+  if (!/^https:\/\//i.test(url) && !isLocalHttp) {
+    throw new UsageError(
+      `url must be https:// (plain http is allowed only for localhost); got "${url}"`,
+    );
+  }
+
   const timeoutRaw =
     flags.timeout ?? effectiveEnv.SPACECOORD_TIMEOUT ?? fileConfig.timeout_ms ?? DEFAULT_TIMEOUT_MS;
   const timeoutMs = Number(timeoutRaw);

@@ -23,7 +23,9 @@
  *     records an acceptance decision — acceptance stays a separate, human-owned decision on
  *     a submitted version (POST /api/v1/artifact-versions/{versionId}/acceptance).
  *   - IDEMPOTENT PER CLICK KEY: the same Idempotency-Key replays the stored response
- *     instead of issuing a second Fireworks call.
+ *     instead of issuing a second Fireworks call — and it does so BEFORE the preconditions,
+ *     so a retry of a completed click replays the original 201 even when the budget is now
+ *     spent or another execution is running.
  *
  * Status semantics mirror lib/api/execution-handlers.ts:
  *   400 malformed request / missing or invalid Idempotency-Key / invalid path param
@@ -33,7 +35,11 @@
  *   429 DEMO_RUN_BUDGET_EXCEEDED
  *   501 MOCK_UNSUPPORTED (mock mode has no Fireworks) / BACKEND_NOT_CONFIGURED
  *   502 EXECUTION_FAILED (the Fireworks call or output validation failed; the failed
- *       execution row is persisted with its stable error class)
+ *       execution row is persisted with its stable error class, and the recorded event
+ *       summaries are returned in error.details.events)
+ *
+ * Every error body is exactly { error: { code, message, details? }, request_id } — the same
+ * envelope as every other /api/v1 route (lib/validation/schemas.ts errorResponseSchema).
  */
 
 import { z as zod } from "zod";
@@ -63,7 +69,7 @@ import {
   jsonResponse,
   readIdempotencyKey,
 } from "./http";
-import { runIdempotent, type CommandHttpResult } from "./idempotency";
+import { runIdempotent, peekIdempotent, type CommandHttpResult } from "./idempotency";
 
 // ---------------------------------------------------------------------------
 // Constants, schema, deps
@@ -193,8 +199,38 @@ export async function demoRunHandler(
     return errorResponse(501, DEMO_RUN_MOCK_UNSUPPORTED, DEMO_RUN_MOCK_MESSAGE, requestId);
   }
 
+  const requestHash = hashRequest(DEMO_RUN_OPERATION, {
+    path: { goalId },
+    body: parsed.data,
+  });
+
+  // 2b. Idempotency first: a retry of a key that already completed must replay the recorded
+  // response. The preconditions below are state-dependent — the first call spends budget and
+  // creates a completed execution — so checking them before the idempotency record would
+  // turn a legitimate retry into a fresh 429/409 instead of the original 201.
+  const recorded = peekIdempotent({
+    principalId: DEMO_OWNER_PRINCIPAL_ID,
+    operation: DEMO_RUN_OPERATION,
+    key: idempotencyKey.key,
+    requestHash,
+  });
+  if (recorded.kind === "conflict") {
+    return errorResponse(
+      409,
+      ERROR_CODES.IDEMPOTENCY_KEY_REUSED,
+      recorded.message,
+      requestId,
+    );
+  }
+  if (recorded.kind === "replay") {
+    return jsonResponse(recorded.body, recorded.status, requestId, {
+      "idempotent-replayed": "true",
+    });
+  }
+
   // 3-7. Preconditions. Any StoreError escaping these reads maps to its own HTTP status.
   const store = deps.store ?? getStore();
+  const demoRunLimit = readDemoRunDailyLimit();
   let demoTaskId: string;
   let demoTaskSourceSpaceId: string;
   try {
@@ -246,7 +282,7 @@ export async function demoRunHandler(
     }
 
     const used = await store.countRecentDemoRuns(goalId, DEMO_RUN_BUDGET_WINDOW_HOURS);
-    const limit = readDemoRunDailyLimit();
+    const limit = demoRunLimit;
     if (used >= limit) {
       return errorResponse(
         429,
@@ -272,11 +308,6 @@ export async function demoRunHandler(
     idempotencyKey: idempotencyKey.key,
     traceId: crypto.randomUUID(),
   };
-
-  const requestHash = hashRequest(DEMO_RUN_OPERATION, {
-    path: { goalId },
-    body: parsed.data,
-  });
 
   // 9-10. Idempotent command: execute → draft version → submit → deterministic verification.
   const outcome = await runIdempotent(
@@ -313,11 +344,16 @@ export async function demoRunHandler(
           sourceSpaceId: demoTaskSourceSpaceId,
           taskId: demoTaskId,
           ctx,
+          // Race-safe enforcement inside createExecution's transaction (the handler checks
+          // above are only a fast-fail; a concurrent burst serializes on the task row lock).
+          demoRunBudget: { limit: demoRunLimit, window_hours: DEMO_RUN_BUDGET_WINDOW_HOURS },
         });
 
         if (result.kind === "failed") {
           // The failed execution row is persisted with its stable error class; nothing is
-          // submitted and no acceptance is recorded.
+          // submitted and no acceptance is recorded. The event summaries ride inside
+          // error.details so every error body is exactly { error: {code,message,details?},
+          // request_id } (lib/validation/schemas.ts errorResponseSchema, strict).
           return {
             status: 502,
             body: {
@@ -329,9 +365,9 @@ export async function demoRunHandler(
                   message: result.error.message,
                   execution_id: result.execution.id,
                   status: result.execution.status,
+                  events: eventSummaries(result.events),
                 },
               },
-              events: eventSummaries(result.events),
               request_id: requestId,
             },
           };

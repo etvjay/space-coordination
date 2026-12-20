@@ -24,10 +24,10 @@ const METRICS = [
 ];
 
 const PROOF = [
-  { value: "281", label: "tests green", detail: "unit + WASM-Postgres integration" },
+  { value: "358", label: "tests green", detail: "unit + WASM-Postgres integration" },
   { value: "3/3", label: "criteria evidence-verified", detail: "page-anchored quotes, live goal" },
   { value: "≈$0.004", label: "per agent run", detail: "provider-reported usage cost" },
-  { value: "2", label: "open models routed by Nexus Auto", detail: "requested model: auto" },
+  { value: "3", label: "open models routed by Nexus Auto", detail: "requested model: auto" },
 ];
 
 const GITHUB_REPO = "https://github.com/etvjay/space-coordination";
@@ -396,7 +396,7 @@ export default async function HomePage() {
                 submitted versions, human-only acceptance, append-only domain events.
               </li>
               <li>
-                281 tests, including WASM-Postgres integration tests against the real migration; an
+                358 tests, including WASM-Postgres integration tests against the real migration; an
                 idempotent live seeder at <code>scripts/seed-demo-live.ts</code>.
               </li>
               <li>
