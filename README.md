@@ -100,6 +100,17 @@ signs you in immediately; `auth login` signs into an existing account. `auth log
 exists for deployments that explicitly enable the shared demo credential via
 `SPACECOORD_DEMO_SESSION_TOKEN`.)
 
+### MCP server — let an agent host read and act on a Goal Space
+
+`mcp/spacecoord-mcp.mjs` is a zero-dependency Model Context Protocol server (stdio) over the
+same public API: three public read tools (`get_space_view`, `get_dossier`, `list_events`),
+two session reads (`get_session`, `list_memberships`) and three write tools (`create_task`,
+`transition_task`, `grant_membership`). Read-only by default: session tools need
+`SPACECOORD_TOKEN`, write tools additionally need `SPACECOORD_MCP_WRITES=1`, and there is no
+acceptance tool (acceptance stays human). Reference and client config:
+**[`docs/mcp.md`](docs/mcp.md)**; pinned by `tests/mcp.test.ts` (spawns the server, speaks the
+protocol, asserts the refusal paths send nothing).
+
 ### Sign-up, sign-in and the owner console
 
 `/signup` is self-serve: it creates a real Supabase Auth account and provisions your own
@@ -153,9 +164,9 @@ tenant-scoped reads against the real migrations.
   user, so the verification gate stays closed for accounts that cannot receive mail. Setting
   `RESEND_API_KEY` (and a verified `EMAIL_FROM` domain for arbitrary recipients) turns both
   flows on with no code change.
-- **Tests.** 42 test files, 389 tests (`tests/memberships.pglite.test.ts` and
-  `tests/account-security.pglite.test.ts` added on 2026-12-20; the suite runs the real
-  migrations through pglite).
+- **Tests.** 43 test files, 392 tests (`tests/memberships.pglite.test.ts`,
+  `tests/account-security.pglite.test.ts` and `tests/mcp.test.ts` added on 2026-12-20; the
+  suite runs the real migrations through pglite).
 
 ### MOCK mode — zero env vars, works immediately
 

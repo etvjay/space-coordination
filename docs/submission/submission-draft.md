@@ -68,7 +68,9 @@ be in before it closes.
 > grant per-Source-Space roles, recover a password with a recovery code), or fully headless
 > through the zero-dependency `spacecoord` CLI (auth incl. forgot/reset/verify, member
 > list/grant/revoke, goal, space, document, task, run, verify, accept, dossier export,
-> one-command demo) with --json envelopes, idempotency keys and clean exit codes — the same
+> one-command demo) with --json envelopes, idempotency keys and clean exit codes, or from an
+> agent host through the bundled MCP server (`mcp/spacecoord-mcp.mjs`: 8 tools, read-only by
+> default, writes gated behind an explicit opt-in, no acceptance tool) — all over the same
 > public API the app itself uses. Authorization has two layers: tenant isolation (another
 > organization's ids answer 404) and per-Source-Space membership roles inside an organization
 > (a member scoped to one Source Space is refused in a sibling space, cannot grant a role
@@ -76,7 +78,7 @@ be in before it closes.
 >
 > Stack: Next.js 15, Postgres (Supabase) with schema-level invariants and triggers, no ORM,
 > Supabase Auth sessions with role-scoped capabilities, Fireworks Nexus Auto for all model
-> calls. Public repo with 42 test files and 389 tests, CI green on every push, honest-limits
+> calls. Public repo with 43 test files and 392 tests, CI green on every push, honest-limits
 > sections in the README (including the one thing that needs a mail provider: emailed reset
 > and verification links; password reset works today with one-time recovery codes).
 >

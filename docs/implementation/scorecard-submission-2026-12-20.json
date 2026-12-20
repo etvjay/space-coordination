@@ -48,7 +48,7 @@
   },
   "9_engineering": {
    "score": 3,
-   "evidence": "Public repo github.com/etvjay/space-coordination: 42 test files / 389 tests green (2 skipped), tsc clean, build 42 routes, CI green on GitHub Actions on every push; schema invariants + triggers tested against the real migrations (PGlite, migration 003 account security); tenant isolation at the store boundary (18 command surfaces + read scoping, tests/tenant-isolation.pglite.test.ts); per-Source-Space authorization (tests/space-authorization.pglite.test.ts, tests/memberships.pglite.test.ts); account security (tests/account-security.pglite.test.ts: verification gate, single-use tokens, recovery codes, handlers); execution idempotency regression-tested across process restarts; honest-limits sections in README + docs; fresh-clone quickstart in README.",
+   "evidence": "Public repo github.com/etvjay/space-coordination: 43 test files / 392 tests green (2 skipped), tsc clean, build 42 routes, CI green on GitHub Actions on every push; schema invariants + triggers tested against the real migrations (PGlite, migration 003 account security); tenant isolation at the store boundary (18 command surfaces + read scoping, tests/tenant-isolation.pglite.test.ts); per-Source-Space authorization (tests/space-authorization.pglite.test.ts, tests/memberships.pglite.test.ts); account security (tests/account-security.pglite.test.ts: verification gate, single-use tokens, recovery codes, handlers); execution idempotency regression-tested across process restarts; honest-limits sections in README + docs; fresh-clone quickstart in README; MCP server over stdio with a spawn-level protocol test (tests/mcp.test.ts).",
    "gaps": "No external audit (honest)."
   },
   "10_proof_trust": {
@@ -57,9 +57,9 @@
    "gaps": "No external users yet (pre-launch, labelled)."
   },
   "11_distribution": {
-   "score": 2,
-   "evidence": "Machine channels: public REST API with OpenAPI spec (docs/implementation/openapi.yaml, 32 paths incl. auth recovery + memberships) + zero-dependency spacecoord CLI over the same routes (auth signup/login/forgot-password/reset-password/verify-email, member list/grant/revoke, goal, space, document, task, run, verify, accept, dossier, demo; --json envelopes, idempotency keys, clean exit codes; docs/cli.md); human channel: GitHub repo public + video for the buildathon audience.",
-   "gaps": "No X/product post yet (owner action); no MCP server or npm-published SDK yet (week 2 of the post-buildathon plan)."
+   "score": 3,
+   "evidence": "Three machine channels and one human channel, all live: (1) public REST API with OpenAPI spec (docs/implementation/openapi.yaml, 32 paths incl. auth recovery + memberships); (2) zero-dependency spacecoord CLI over the same routes (auth signup/login/forgot-password/reset-password/verify-email, member list/grant/revoke, goal, space, document, task, run, verify, accept, dossier, demo; --json envelopes, idempotency keys, clean exit codes; docs/cli.md); (3) MCP server mcp/spacecoord-mcp.mjs — 8 tools over stdio, read-only by default, writes gated by SPACECOORD_MCP_WRITES=1, no acceptance tool — verified live 2026-12-20 (initialize → tools/list → get_space_view/get_dossier on the demo goal) and pinned by tests/mcp.test.ts; (4) human: public GitHub repo + the buildathon video + docs/mcp.md.",
+   "gaps": "MCP server runs from the repo, not published to npm (and no npm SDK yet — week 2 of the post-buildathon plan); no X/product post yet (owner action)."
   },
   "12_packaging": {
    "score": 1,
@@ -72,6 +72,6 @@
    "gaps": "None material."
   }
  },
- "updated": "2026-12-20T19:34:00Z",
+ "updated": "2026-12-20T19:40:00Z",
  "hard_rules_note": "Hard rule NOT yet clear: the 4-beat video is not recorded and the Builder Portal submission is not filed (axis 12 gap). Everything the build side can close is closed; the arithmetic is 59/78 = 75.6% and the gate stays FIX-FIRST until the video exists and the form is submitted."
 }
