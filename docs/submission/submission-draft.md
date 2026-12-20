@@ -62,12 +62,16 @@ be in before it closes.
 > demo because the ability to say no is the product.
 >
 > Anyone can create an account self-serve at /signup (real Supabase Auth user plus a personal
-> workspace, eight one-time recovery codes shown once, verified live); operators drive the
-> whole lifecycle two ways: in the browser through /signup or /signin and the owner console
-> (create Source Spaces and mandates, upload documents, create tasks, drive task transitions,
-> grant per-Source-Space roles, recover a password with a recovery code), or fully headless
-> through the zero-dependency `spacecoord` CLI (auth incl. forgot/reset/verify, member
-> list/grant/revoke, goal, space, document, task, run, verify, accept, dossier export,
+> workspace, eight one-time recovery codes shown once, verified live); a brand-new account ran
+> the entire loop in a browser on production on 2026-12-20 (goal → Source Space → PDF upload →
+> task → create agent principal → issue mandate → Run agent on Nexus Auto → submit → verify →
+> accept → assemble dossier). Operators drive the whole lifecycle two ways: in the browser
+> through /signup or /signin and the owner console (create Source Spaces, upload documents,
+> create tasks, drive task transitions, create an agent principal and its mandate, run the
+> agent, review the draft: submit → verify → accept → assemble the dossier, grant
+> per-Source-Space roles, recover a password with a recovery code), or fully headless through
+> the zero-dependency `spacecoord` CLI (auth incl. forgot/reset/verify, member
+> list/grant/revoke, agent create, goal, space, document, task, run, verify, accept, dossier export,
 > one-command demo) with --json envelopes, idempotency keys and clean exit codes, or from an
 > agent host through the bundled MCP server (`mcp/spacecoord-mcp.mjs`: 8 tools, read-only by
 > default, writes gated behind an explicit opt-in, no acceptance tool) — all over the same
@@ -78,7 +82,7 @@ be in before it closes.
 >
 > Stack: Next.js 15, Postgres (Supabase) with schema-level invariants and triggers, no ORM,
 > Supabase Auth sessions with role-scoped capabilities, Fireworks Nexus Auto for all model
-> calls. Public repo with 43 test files and 392 tests, CI green on every push, honest-limits
+> calls. Public repo with 44 test files and 397 tests, CI green on every push, honest-limits
 > sections in the README (including the one thing that needs a mail provider: emailed reset
 > and verification links; password reset works today with one-time recovery codes).
 >
@@ -113,7 +117,7 @@ for runtime inference. Adoption barriers we name rather than hide: a team has to
 acceptance ritual into a Goal Space; mail-based verification needs a provider key; a principal
 belongs to one organization.
 
-**Technical execution (30%).** Working end to end on production: 43 test files / 392 tests,
+**Technical execution (30%).** Working end to end on production: 44 test files / 397 tests,
 CI green, real Postgres migrations tested in PGlite, immutable submitted versions and
 append-only events enforced by triggers, deterministic evidence checks (a quote must occur
 verbatim on the cited page), tenant isolation at the store boundary (404 across

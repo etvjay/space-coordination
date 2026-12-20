@@ -31,6 +31,7 @@ import * as authCmd from "./lib/commands/auth.mjs";
 import * as memberCmd from "./lib/commands/member.mjs";
 import * as goalCmd from "./lib/commands/goal.mjs";
 import * as spaceCmd from "./lib/commands/space.mjs";
+import * as agentCmd from "./lib/commands/agent.mjs";
 import * as documentCmd from "./lib/commands/document.mjs";
 import * as taskCmd from "./lib/commands/task.mjs";
 import * as runCmd from "./lib/commands/run.mjs";
@@ -71,6 +72,7 @@ const GROUPS = {
   member: { description: "Goal Space roster and per-Source-Space roles (list | grant | revoke)", subcommands: memberCmd },
   goal: { description: "Goal Spaces (create | list | show)", subcommands: goalCmd },
   space: { description: "Source Spaces + agent mandates (create | mandate)", subcommands: spaceCmd },
+  agent: { description: "agent principals (create)", subcommands: agentCmd },
   document: { description: "PDF upload + extraction (put | extract | show | list)", subcommands: documentCmd },
   task: { description: "tasks + state machine (create | show | transition)", subcommands: taskCmd },
   run: { description: "agent executions (start | show)", subcommands: runCmd },

@@ -46,7 +46,7 @@ then the test list if quick.
 **Say:**
 > "I built this with an AI coding crew: Hermes Agent, routed through Fireworks Nexus Auto,
 > was my build-time pair — it planned the schema, wrote the store, the API, and the tests
-> with me reviewing every commit. The repo is public: 43 test files, 392 tests, CI green on
+> with me reviewing every commit. The repo is public: 44 test files, 397 tests, CI green on
 > every push, and the app's own runtime inference ALSO goes through Nexus Auto, server-side,
 > open-weight models only.
 >
@@ -63,7 +63,9 @@ then the test list if quick.
 > "This is a real seeded evaluation — a fictional vendor, Northstar Data Systems. No login:
 > the guest view is public read-only. And anyone can go from guest to their own workspace at
 > /signup — self-serve, no invite, straight into the owner console. A new account gets eight
-> one-time recovery codes, so a forgotten password is recoverable without email."
+> one-time recovery codes, so a forgotten password is recoverable without email. From there
+> the whole loop is in the browser: create an agent, issue its mandate, run it, then submit,
+> verify, accept or send back — I walked that cold on a fresh account before recording."
 
 **Screen:** point at the blocked banner, then the Agent activity panel.
 

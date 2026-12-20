@@ -143,6 +143,17 @@ node cli/spacecoord.mjs goal list --goal <uuid> --goal <uuid>
 `--criteria-file` accepts the bare array or `{"definition_of_done":[...]}`;
 `definition_of_done` items are `{id, title, mandatory}`.
 
+### `agent` — agent principals
+
+```bash
+node cli/spacecoord.mjs agent create --goal <goalId> --name "Vendor review analyst"
+# → prints the new agent principal id, which is the mandate subject below
+```
+
+Creates an org-scoped agent principal (`POST /api/v1/goals/{goalId}/agents`, capability
+`agent.create` — owner only). Use the printed id as `--principal` for `space mandate`; this is
+how a self-serve account (which has no seeded agent) issues its first mandate.
+
 ### `space` — Source Spaces + mandates
 
 ```bash
@@ -264,6 +275,7 @@ $SC goal create --title "Evaluate Vendor X" --objective "Evidence-backed assessm
     --criteria-file criteria.json --json            # → data.id = GOAL
 $SC space create --goal $GOAL --name "Due Diligence" \
     --purpose "Extract vendor facts." --responsibility "Identify evidence." --json  # → SPACE
+$SC agent create --goal $GOAL --name "Vendor review analyst" --json   # → AGENT (self-serve)
 $SC space mandate --goal $GOAL --space $SPACE --principal $AGENT \
     --allowed-operation task.execute --allowed-operation artifact.create \
     --allowed-operation artifact.submit --allowed-model auto --json

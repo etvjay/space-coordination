@@ -180,6 +180,12 @@ components:
         responsibility_statement: { type: string, minLength: 1, maxLength: 4000 }
         parent_space_id: { type: [string, 'null'], format: uuid }
         context_policy: { type: object, additionalProperties: true }
+    AgentCreate:
+      type: object
+      additionalProperties: false
+      required: [display_name]
+      properties:
+        display_name: { type: string, minLength: 1, maxLength: 120 }
     CoordinationRequestCreate:
       type: object
       additionalProperties: false
@@ -977,6 +983,66 @@ paths:
               schema: { $ref: '#/components/schemas/Error' }
         '422':
           description: "VALIDATION_FAILED | PARENT_SPACE_INVALID | PARENT_SPACE_DEPTH_EXCEEDED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '500':
+          description: "INTERNAL_ERROR"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+  /goals/{goalId}/agents:
+    post:
+      summary: Create an agent principal in the caller's organization
+      description: >-
+        Self-serve owners have no agent principal in their organization and no way to learn a
+        principal id, so this command mints one (principal_type = agent, org-scoped) and returns
+        its id for use as a mandate subject. The command is goal-scoped so the
+        agent_principal.created event carries a goal_id. Requires capability agent.create, which
+        only a goal-wide grant (the owner role) holds — a space-scoped space_lead is refused 403.
+      parameters:
+        - $ref: '#/components/parameters/GoalId'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/AgentCreate' }
+      responses:
+        '201':
+          description: Agent principal created; data is the agent principal record
+          headers:
+            idempotent-replayed: { $ref: '#/components/headers/IdempotentReplayed' }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandResponse' }
+        '400':
+          description: "INVALID_PATH_PARAM | IDEMPOTENCY_KEY_REQUIRED | IDEMPOTENCY_KEY_INVALID | INVALID_JSON | EMPTY_BODY"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401':
+          description: "UNAUTHENTICATED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403':
+          description: "FORBIDDEN — caller lacks capability agent.create"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '404':
+          description: "GOAL_NOT_FOUND — missing goal or another tenant's goal"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '409':
+          description: "IDEMPOTENCY_KEY_REUSED"
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '422':
+          description: "VALIDATION_FAILED"
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Error' }

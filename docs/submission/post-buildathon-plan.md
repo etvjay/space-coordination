@@ -7,7 +7,7 @@ shippable outcome, a measurable bar, and the gap it closes. Nothing here is clai
 State at the start of the plan (all verified live 2026-12-20, 36/36 checks):
 
 - Live: https://space-coordination-chi.vercel.app (live mode, public guest Space View).
-- 43 test files, 392 tests, CI green on every push.
+- 44 test files, 397 tests, CI green on every push.
 - Self-serve signup, tenant isolation (404 across organizations), per-Source-Space roles with
   no escalation, password reset via one-time recovery codes, email-verification gate.
 

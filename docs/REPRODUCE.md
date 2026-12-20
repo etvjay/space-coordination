@@ -44,7 +44,7 @@ npx tsc --noEmit
 npm run build
 ```
 
-- Suite: **43 files, 392 passed | 2 skipped**, 26.6 s, run as `npm test` inside the fresh clone
+- Suite: **44 files, 397 passed | 2 skipped**, 26.6 s, run as `npm test` inside the fresh clone
   on 2026-12-20 (no env vars set). The `pglite` projects run the real
   SQL migrations (`supabase/migrations/*.sql`) through PGlite in-process, so schema
   invariants, triggers, tenant isolation, per-Source-Space authorization and account security
@@ -89,8 +89,9 @@ Every number in the submission traces to a row or a response:
 | Evidence completeness 3/3 | Space View `metrics.evidence_completeness` | same response |
 | Acknowledgement latency (n=2) and blocked duration | Space View `metrics` (`state`, `value_seconds`, `sample_size`) | same response; `no_data` until a sample exists |
 | Verification v1 failed (1 uncovered criterion, 1 paraphrased quote), v2/v3 passed 3/3 | `verification_runs` rows + the public feed | Space View `agent_activity[].verification` |
-| 43 test files / 392 tests | `npx vitest run` summary | run it |
+| 44 test files / 397 tests | `npx vitest run` summary | run it |
 | 36/36 live account-security and per-Space role checks | `docs/implementation/P0-STATUS-2026-12-18.md` close-out 2 (each check listed) | re-run the same endpoints with a throwaway signup: the routes, bodies and expected codes are in `docs/implementation/03-api-and-command-contract.md` §10 |
+| Self-serve loop on a fresh account (signup → agent → mandate → run → submit → verify → accept → dossier) | `docs/implementation/03-api-and-command-contract.md` §11 (ids and status codes recorded) | sign up at `/signup`, then follow the console top to bottom, or headless: `spacecoord agent create` → `space mandate` → `run start` → `verify` → `accept` → `dossier export`; `GET /api/v1/goals/<id>/dossier` returns the assembled dossier |
 
 The measurement definitions (denominators, windows) are in `docs/implementation/05-…` and the
 Space View `note` field; the numbers are computed from Postgres rows, not hand-entered.

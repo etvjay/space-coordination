@@ -122,9 +122,23 @@ exactly one capability — creating its first Goal Space — which grants the ow
 that unlocks everything else inside that goal. `/signin` exchanges an email + password for a
 real Supabase Auth access token (the same verification path the API uses server-side).
 Signed-in owners get the authoring console on each
-Goal Space: create Source Spaces and mandates, upload documents, create tasks and drive task
-transitions, each posting the real command with `Authorization: Bearer` and a fresh
-`Idempotency-Key`. Anonymous visitors keep the read-only public Space View and dossier.
+Goal Space: create Source Spaces, upload documents, create tasks and drive task transitions,
+create an agent principal, issue its mandate, run the agent on a mandated task, then review the
+draft version (submit → deterministic verification → human acceptance decision) and assemble
+the decision dossier — each control posting the real command with `Authorization: Bearer` and a
+fresh `Idempotency-Key`. Anonymous visitors keep the read-only public Space View and dossier.
+
+**A stranger can run the whole loop from the browser (walked cold on production 2026-12-20).**
+Sign up → one Goal Space → Source Space → upload a PDF (extraction completed) → create a task →
+move it to `ready` → create an agent principal (`POST /api/v1/goals/{goalId}/agents`) → issue a
+mandate to it → create a task carrying that mandate → **Run agent** (Fireworks Nexus `auto`
+router served `deepseek-v4p1-flash-1214-ultrafast`, 201, draft version created) → **Submit
+version** → **Run verification** (result `inconclusive`: 0 of 4 required criteria had mapped
+evidence on a 2-page summary — reported, not hidden) → **Record decision** (`accepted`, with a
+reason) → **Assemble decision dossier** (`spacecoord.dossier.v1`, v1, listing the accepted
+version, the human decision and the verification runs). The same path is available headless:
+`spacecoord agent create` → `spacecoord space mandate` → `spacecoord run start` → `verify` →
+`accept` → `dossier export`.
 
 Verified live 2026-12-20: `POST /api/v1/auth/signup` provisioned a real account (201), the
 password grant signed in, the new owner created its first Goal Space (201) and a Source Space
@@ -167,9 +181,13 @@ tenant-scoped reads against the real migrations.
   user, so the verification gate stays closed for accounts that cannot receive mail. Setting
   `RESEND_API_KEY` (and a verified `EMAIL_FROM` domain for arbitrary recipients) turns both
   flows on with no code change.
-- **Tests.** 43 test files, 392 tests (`tests/memberships.pglite.test.ts`,
-  `tests/account-security.pglite.test.ts` and `tests/mcp.test.ts` added on 2026-12-20; the
-  suite runs the real migrations through pglite).
+- **Session scope.** The browser session lives in `sessionStorage`: closing the tab or opening a
+  new one signs you out and you sign in again with your password. No refresh-token rotation or
+  server-side session revocation list exists yet; `POST /api/v1/auth/password/change` does not
+  invalidate tokens already issued.
+- **Tests.** 44 test files, 397 tests (`tests/memberships.pglite.test.ts`,
+  `tests/account-security.pglite.test.ts`, `tests/agent-principal.pglite.test.ts` and
+  `tests/mcp.test.ts` added on 2026-12-20; the suite runs the real migrations through pglite).
 
 ### MOCK mode — zero env vars, works immediately
 

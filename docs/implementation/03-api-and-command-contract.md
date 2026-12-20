@@ -336,3 +336,62 @@ Error codes added: `EMAIL_VERIFICATION_REQUIRED` (403), `AUTH_TOKEN_INVALID` (40
 (403), `PASSWORD_UPDATE_FAILED` (502), `ACCOUNT_RATE_LIMITED` (429),
 `ACCOUNT_MOCK_UNSUPPORTED` (501), `MEMBERSHIP_ALREADY_EXISTS` (409),
 `MEMBERSHIP_ALREADY_REVOKED` (409), `MEMBERSHIP_NOT_FOUND` (404), `PRINCIPAL_NOT_FOUND` (404).
+
+
+## 11. Self-serve agent loop (2026-12-20)
+
+A stranger who signs up has no agent principal in their organization and no way to learn a
+principal id, so issuing a mandate (which requires an agent principal as subject) was
+impossible outside the seeded demo. This closes that gap and puts the rest of the loop in the
+browser console.
+
+**New command — `POST /api/v1/goals/{goalId}/agents`**
+
+- Body (strict): `{ "display_name": string 1-120 }`. Capability: `agent.create` (owner
+  wildcard only; a space-scoped `space_lead` answers `403 FORBIDDEN` because the principal is
+  org-level).
+- Effect: inserts a `principals` row with `principal_type = 'agent'`, `organization_id` =
+  caller's org, `auth_user_id` null, `status = 'active'`; emits `agent_principal.created`
+  (`aggregate_type = principal`, `aggregate_id` = the new agent id). The command is
+  goal-scoped only so the event carries a `goal_id` (the `domain_events.goal_id` column is
+  `NOT NULL`); the principal itself is not owned by the goal.
+- Errors: `GOAL_NOT_FOUND` (404, includes another tenant's goal), `FORBIDDEN` (403),
+  `VALIDATION_FAILED` (422), `IDEMPOTENCY_KEY_REQUIRED` (400), `IDEMPOTENCY_KEY_REUSED` (409).
+- The returned id is immediately usable as `subject_principal_id` in
+  `POST /api/v1/goals/{goalId}/source-spaces/{sourceSpaceId}/mandates`.
+
+**Owner console additions (`components/GoalConsole.tsx`)**
+
+- *Issue a mandate*: "Create agent" (`console-agent-name`) posts the command above and fills
+  the returned id into the subject field; the mandate is then offered in the task mandate
+  selector.
+- *Tasks & transitions*: **Run agent** appears on a task that carries a mandate and is `ready`
+  or `in_progress`; it posts `POST .../tasks/{taskId}/executions` with `{}` and reports the
+  served model and the draft version id.
+- *Review & acceptance*: lists draft versions from the Space View agent activity and posts
+  `POST /api/v1/artifact-versions/{id}/submit` → `/verification-runs` → `/acceptance`
+  (`decision`, `reason`), plus `POST /api/v1/goals/{goalId}/dossier` with
+  `source_space_id` chosen in the panel (the API answers `422 DOSSIER_SPACE_NOT_FOUND` without
+  a space and no space named like "Decision Dossier").
+
+**Verification result widened to `inconclusive`.** The Space View execution summary now
+carries `verification_result: "passed" | "failed" | "inconclusive" | null` (previously
+`inconclusive` collapsed to `null`, which the UI rendered as "not verified" even after a run
+had completed). The chip now shows `inconclusive` with the meaning "the check set ran and
+could not conclude".
+
+**Headless parity.** `spacecoord agent create --goal <id> --name "<name>"` (new CLI module
+`cli/lib/commands/agent.mjs`) → `spacecoord space mandate --principal <agentId>` →
+`spacecoord run start` → `verify` → `accept` → `dossier export`.
+
+**Live evidence (production, 2026-12-20, account `journey-1797799137@spacecoord.example`)**:
+signup → goal `d6b71e23-1f50-497b-b0ff-3d8d77cb0b41` → Source Space "Vendor Review" → PDF
+upload (`extraction completed`, 2 pages) → task → `ready` → agent `a2f8512c-a2a5-44ef-9da5-647ab9ed086c`
+→ mandate `5858d9cc-128f-458e-8b5c-dc6624798a67` → task `baab9a72-8141-4e64-b16e-9fae486ef8c9`
+with the mandate → **Run agent** 201, served model `deepseek-v4p1-flash-1214-ultrafast`, draft
+version `66548508-45ac-4171-afa3-69196affeb0d` (0 evidence anchors on a 2-page summary) →
+**Submit** → **Run verification** `inconclusive` (0 of 4 required criteria covered, check
+`NO_EVIDENCE_CANDIDATES`) → **Record decision** `accepted` (reason recorded) → **Assemble
+decision dossier** v1 (`spacecoord.dossier.v1`, accepted version + human decision +
+verification runs). The CLI path created agent `45e36d79-c5e8-40f0-9dde-356eb274fd80` against
+the same goal.
