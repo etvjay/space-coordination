@@ -477,7 +477,7 @@ the same goal.
 Execution `df3d7530-2138-4eed-b604-70c8a826434b` (fireworks-nexus, 17,156 in / 4,586 out,
 $0.0133125, 4,802 ms) → version `51418984-70fc-4005-8ddb-21ee4440bf52` → verification
 `b23512ec-c451-47e9-ae67-69d3573ce6be` `passed` (3/3 criteria, 8 anchors, 23/23 page hashes +
-bytes verified, stale 871 days) → advisory `fccba026-f9be-4f09-873a-9e2af06bcab0` `mixed` (9
+bytes verified, stale 871 days) → advisory `fccba026-f9be-4f09-873a-9e2af06bcab0` `mixed` (8
 anchors) → acceptance `102f108e-6e84-4161-8811-f8da7ce3ce92` `accepted` → dossier artifact
 `5a326824-6b4e-48e7-b80d-2a6ac5040714` / version `dae5054b-18bc-42ac-867f-95a711452cb1`
 (`evidence_warnings`: 1). Failed run `39e5256c-72bb-4426-aafb-afd31d0d01c1` (truncated at the

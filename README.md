@@ -337,7 +337,7 @@ answers `409 IDEMPOTENCY_KEY_REUSED`. Request bodies are strict: unknown fields 
   `b23512ec-c451-47e9-ae67-69d3573ce6be` returned `passed` with 23/23 page text hashes verified,
   the document bytes hash verified, and the document flagged **stale** (871 days old, threshold
   365). Advisory support assessment `fccba026-f9be-4f09-873a-9e2af06bcab0` returned `mixed` across
-  9 anchors. The demo owner recorded an `accepted` decision (with the stale warning and the mixed
+  8 anchors. The demo owner recorded an `accepted` decision (with the stale warning and the mixed
   advisory named in the reason) and assembled a dossier that lists the stale-document warning in
   `evidence_warnings`.
 - Seeded world (fictional, labelled): 4 Source Spaces, 3 coordination requests (one open, one
