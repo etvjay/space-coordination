@@ -33,7 +33,7 @@ Modes:
                         NEXT_PUBLIC_SUPABASE_* via --env-file .env.local, or a --config file).
   --token <t>           store an existing Supabase access token verbatim.
   --demo                use the shared buildathon demo credential from SPACECOORD_DEMO_TOKEN
-                        (maps to the seeded demo owner; unset on production deployments).
+                        (maps to the seeded demo owner; only where the deployment enables it).
 
 The session is saved to ~/.spacecoord/auth.json (chmod 600); override with
 SPACECOORD_AUTH_FILE. The token is sent as Authorization: Bearer on every mutating call.

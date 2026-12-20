@@ -89,11 +89,14 @@ headless auth, `--json` envelopes, idempotency keys per mutation, clean exit cod
 reference with examples: **[`docs/cli.md`](docs/cli.md)**.
 
 ```bash
-node cli/spacecoord.mjs auth login --demo                    # or: --email X --password Y
-node cli/spacecoord.mjs goal show <goalId> --json            # read any goal
+node cli/spacecoord.mjs auth login --email you@example.com --password '***' --env-file .env.local
+node cli/spacecoord.mjs goal show <goalId> --view --json     # public read (Space View)
 node cli/spacecoord.mjs demo --goal <goalId>                 # full chain: run → submit → verify → accept → dossier
 node cli/spacecoord.mjs dossier export --goal <goalId> --out dossier.md
 ```
+
+(`auth login --demo` exists for deployments that explicitly enable the shared demo credential
+via `SPACECOORD_DEMO_SESSION_TOKEN`; otherwise use the real Supabase account.)
 
 ### Sign-in and the owner console
 
