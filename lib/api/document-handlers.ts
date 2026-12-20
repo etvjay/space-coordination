@@ -7,7 +7,7 @@
  */
 
 import { createHash } from "node:crypto";
-import { getSessionPrincipal, principalHasCapability } from "../auth";
+import { getSessionPrincipal, principalCoversScope, principalHasCapability } from "../auth";
 import { getConfig } from "../config";
 import { dispatchDocumentExtraction } from "../ingest/queue";
 import { ingestDocument } from "../ingest/pipeline";
@@ -283,6 +283,16 @@ export async function uploadDocumentHandler(
             goal_id: goalId,
           });
         }
+        // Per-Space authorization BEFORE the blob is written: a space-scoped member cannot
+        // upload into another Source Space, and no orphan object is stored on the way to 403.
+        if (!principalCoversScope(principal, "document.create", goalId, sourceSpaceId)) {
+          throw new StoreError(
+            "FORBIDDEN",
+            "Your role does not cover this operation in the target Source Space.",
+            403,
+            { capability: "document.create", goal_id: goalId, source_space_id: sourceSpaceId },
+          );
+        }
         await storage.put(storageKey, bytes, DOCUMENT_CONTENT_TYPE);
         const result = await store.createDocument(
           goalId,
@@ -489,6 +499,26 @@ export async function extractDocumentHandler(
           throw new StoreError("DOCUMENT_NOT_FOUND", "Document not found or not visible.", 404, {
             document_id: documentId,
           });
+        }
+        // Re-extraction rewrites the document's pages, so it is a write for scope purposes.
+        if (
+          !principalCoversScope(
+            principal,
+            "document.extract",
+            document.goal_id,
+            document.source_space_id,
+          )
+        ) {
+          throw new StoreError(
+            "FORBIDDEN",
+            "Your role does not cover this operation in the target Source Space.",
+            403,
+            {
+              capability: "document.extract",
+              goal_id: document.goal_id,
+              source_space_id: document.source_space_id,
+            },
+          );
         }
         const result = await ingestDocument({ store, storage }, documentId);
         return {

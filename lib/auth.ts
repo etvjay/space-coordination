@@ -23,12 +23,20 @@
  * docs/implementation/03-api-and-command-contract.md §2, workers authenticate with a scoped
  * execution credential, not a human session.
  *
+ * Authorization scope: memberships carry a Goal Space (memberships.goal_id, NOT NULL) and
+ * optionally a Source Space (memberships.source_space_id). A membership with a null
+ * source_space_id covers the whole Goal Space; one with a source_space_id covers only that
+ * Source Space. This file resolves the caller's grants into SessionPrincipal.grants and
+ * principalCoversScope(); lib/store/live-store.ts re-checks the same rule from the database
+ * on every command (assertScope) so a token cannot outlive a revoked membership. Reads are
+ * Goal-Space-scoped (a goal id is the bearer capability of the public projections); the
+ * per-Source-Space boundary governs writes.
+ *
  * Honest limits: sign-in and self-serve sign-up live at /signin and /signup (Supabase Auth
  * password grant; POST /api/v1/auth/signup provisions the account), and a human can also
  * obtain a Supabase access token directly. A fresh signup holds a single bootstrap grant
- * (goal.create) until their first Goal Space grants them an owner membership. Capability
- * mapping is role-level and org-wide (no per-space scoping yet): the memberships table
- * carries the role, this file maps it to capability strings. `owner` maps to the wildcard.
+ * (goal.create) until their first Goal Space grants them an owner membership. `owner` maps
+ * to the wildcard.
  */
 
 import { createHash, timingSafeEqual } from "node:crypto";
@@ -36,6 +44,17 @@ import { getConfig } from "./config";
 import { getPgDbClientFromEnv } from "./db/client";
 
 export type PrincipalType = "human" | "agent" | "system";
+
+/**
+ * One active membership, with the scope it covers. `goalId` is the Goal Space the membership
+ * belongs to ("*" only on synthesized test/demo grants, which cover every goal).
+ */
+export interface MembershipGrant {
+  role: string;
+  goalId: string;
+  /** null = the whole Goal Space; otherwise only this Source Space. */
+  sourceSpaceId: string | null;
+}
 
 export interface SessionPrincipal {
   principalId: string;
@@ -47,6 +66,12 @@ export interface SessionPrincipal {
   /** True for the shared demo credential and for verified Supabase sessions. */
   authenticated: boolean;
   capabilities: readonly string[];
+  /**
+   * Active membership grants with their Goal Space / Source Space scope. Absent only on
+   * hand-built principals (test literals, the shared demo credential); when absent,
+   * principalCoversScope falls back to the capability check (goal-wide).
+   */
+  grants?: readonly MembershipGrant[];
 }
 
 export const AUTH_STUB_NOTE =
@@ -79,6 +104,7 @@ const MOCK_OWNER: SessionPrincipal = {
   simulated: true,
   authenticated: false,
   capabilities: ["*"],
+  grants: [{ role: "owner", goalId: "*", sourceSpaceId: null }],
 };
 
 const DEMO_OWNER: SessionPrincipal = {
@@ -89,11 +115,13 @@ const DEMO_OWNER: SessionPrincipal = {
   simulated: false,
   authenticated: true,
   capabilities: ["*"],
+  grants: [{ role: "owner", goalId: "*", sourceSpaceId: null }],
 };
 
 /**
  * Membership role → capability map (docs/implementation/03-api-and-command-contract.md §2).
- * Org-wide today; per-space scoping is not modelled yet and is stated as a limit.
+ * The role decides WHICH capabilities; the membership row's goal_id / source_space_id decide
+ * WHERE they apply (see principalCoversScope and live-store assertScope).
  */
 export const ROLE_CAPABILITIES: Record<string, readonly string[]> = {
   owner: ["*"],
@@ -102,6 +130,8 @@ export const ROLE_CAPABILITIES: Record<string, readonly string[]> = {
     "space.read",
     "event.read",
     "space_view.read",
+    "member.grant",
+    "member.revoke",
     "task.create",
     "task.transition",
     "task.execute",
@@ -196,6 +226,8 @@ export interface PrincipalLookupRow {
   display_name: string;
   status: string;
   roles: string[];
+  /** Scoped grants from active memberships; absent on injected test fixtures. */
+  grants?: MembershipGrant[];
 }
 
 export interface AuthDeps {
@@ -255,9 +287,15 @@ export async function findPrincipalWithRolesDefault(
       display_name: string;
       status: string;
       roles: string[] | null;
+      grants: { role: string; goal_id: string; source_space_id: string | null }[] | null;
     }>(
       `select p.id, p.organization_id, p.principal_type, p.display_name, p.status,
-              coalesce(array_agg(m.role) filter (where m.id is not null), '{}') as roles
+              coalesce(array_agg(m.role) filter (where m.id is not null), '{}') as roles,
+              coalesce(
+                json_agg(json_build_object('role', m.role, 'goal_id', m.goal_id, 'source_space_id', m.source_space_id))
+                  filter (where m.id is not null),
+                '[]'::json
+              ) as grants
          from principals p
          left join memberships m on m.principal_id = p.id and m.status = 'active'
         where p.auth_user_id = $1
@@ -274,6 +312,11 @@ export async function findPrincipalWithRolesDefault(
       display_name: row.display_name,
       status: row.status,
       roles: row.roles ?? [],
+      grants: (row.grants ?? []).map((grant) => ({
+        role: grant.role,
+        goalId: grant.goal_id,
+        sourceSpaceId: grant.source_space_id,
+      })),
     };
   } catch {
     return null;
@@ -288,6 +331,48 @@ export function capabilitiesFromRoles(roles: readonly string[]): string[] {
   }
   if (caps.has("*")) return ["*"];
   return [...caps];
+}
+
+/** Does this role grant the capability? `owner` (["*"]) grants everything. */
+export function roleGrantsCapability(role: string, capability: string): boolean {
+  const caps = ROLE_CAPABILITIES[role] ?? [];
+  return caps.includes("*") || caps.includes(capability);
+}
+
+/**
+ * Synthesized grants for lookup rows that only carry roles (injected test fixtures): each
+ * role is treated as covering every goal and every space inside it.
+ */
+export function grantsFromRoles(roles: readonly string[]): MembershipGrant[] {
+  return roles.map((role) => ({ role, goalId: "*", sourceSpaceId: null }));
+}
+
+/**
+ * Per-Space authorization: does this principal hold a grant that covers `capability` on
+ * (goalId, sourceSpaceId)?
+ *
+ * - A grant with sourceSpaceId null covers the whole Goal Space; a grant with a
+ *   sourceSpaceId covers only that Source Space.
+ * - A grant on another Goal Space never covers this one (goalId "*" is the synthesized
+ *   wildcard used by test fixtures and the shared demo credential).
+ * - A principal with no grants array (hand-built literal) falls back to the flat capability
+ *   check, which is what those literals were written against.
+ * - `simulated` (mock mode) covers everything.
+ */
+export function principalCoversScope(
+  principal: SessionPrincipal,
+  capability: string,
+  goalId: string,
+  sourceSpaceId: string | null,
+): boolean {
+  if (principal.simulated) return true;
+  if (principal.grants === undefined) return principalHasCapability(principal, capability);
+  return principal.grants.some(
+    (grant) =>
+      (grant.goalId === "*" || grant.goalId === goalId) &&
+      (grant.sourceSpaceId === null || grant.sourceSpaceId === sourceSpaceId) &&
+      roleGrantsCapability(grant.role, capability),
+  );
 }
 
 /**
@@ -337,6 +422,7 @@ export async function getSessionPrincipal(
                 // (ctx.organizationId), so this grant cannot reach another tenant's data.
                 ["goal.create"]
               : capabilitiesFromRoles(principal.roles),
+          grants: principal.grants ?? grantsFromRoles(principal.roles),
         };
       }
     }

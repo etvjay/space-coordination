@@ -28,6 +28,7 @@ import { createClient } from "./lib/http.mjs";
 import { makePrinter, short } from "./lib/print.mjs";
 import { readAuthFile } from "./lib/authfile.mjs";
 import * as authCmd from "./lib/commands/auth.mjs";
+import * as memberCmd from "./lib/commands/member.mjs";
 import * as goalCmd from "./lib/commands/goal.mjs";
 import * as spaceCmd from "./lib/commands/space.mjs";
 import * as documentCmd from "./lib/commands/document.mjs";
@@ -55,7 +56,19 @@ const GLOBAL_FLAGS = {
 };
 
 const GROUPS = {
-  auth: { description: "session credentials (signup | login | status | logout)", subcommands: authCmd },
+  auth: {
+    description: "session credentials (signup | login | status | logout | forgot-password | reset-password | verify-email)",
+    subcommands: {
+      signup: authCmd.signup,
+      login: authCmd.login,
+      status: authCmd.status,
+      logout: authCmd.logout,
+      "forgot-password": authCmd.forgotPassword,
+      "reset-password": authCmd.resetPassword,
+      "verify-email": authCmd.verifyEmail,
+    },
+  },
+  member: { description: "Goal Space roster and per-Source-Space roles (list | grant | revoke)", subcommands: memberCmd },
   goal: { description: "Goal Spaces (create | list | show)", subcommands: goalCmd },
   space: { description: "Source Spaces + agent mandates (create | mandate)", subcommands: spaceCmd },
   document: { description: "PDF upload + extraction (put | extract | show | list)", subcommands: documentCmd },

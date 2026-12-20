@@ -216,8 +216,8 @@ beforeEach(async () => {
     [DEMO_ORGANIZATION_ID, "SpaceCoord Demo Org", "spacecoord-demo"],
   );
   await harness.db.query(
-    `insert into principals (id, organization_id, principal_type, display_name, auth_user_id)
-     values ($1, $2, 'human', 'Demo Owner', $3)`,
+    `insert into principals (id, organization_id, principal_type, display_name, auth_user_id, email, email_verified_at)
+     values ($1, $2, 'human', 'Demo Owner', $3, 'spacecoord-demo-owner@example.test', now())`,
     [DEMO_OWNER_PRINCIPAL_ID, DEMO_ORGANIZATION_ID, "10000000-0000-4000-8000-000000000099"],
   );
   await harness.db.query(

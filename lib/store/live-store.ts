@@ -72,6 +72,14 @@ import type {
   TaskRecord,
   VerificationRunInput,
   VerificationRunRecord,
+  AccountIdentityRecord,
+  AccountSecurityStore,
+  AuthTokenCreateInput,
+  AuthTokenPurpose,
+  MembershipGrantInput,
+  MembershipRecord,
+  MembershipRole,
+  MembershipStore,
 } from "./types";
 import { DEMO_RUN_TASK_TITLE, StoreError, type StoreErrorCode } from "./types";
 import type {
@@ -95,6 +103,7 @@ import { computeEvidenceCompleteness } from "../checks/completeness";
 import { checkQuoteVerbatim } from "../checks/validators/quote";
 import { resolveDocumentStorage } from "../storage";
 import { getConfig } from "../config";
+import { ROLE_CAPABILITIES, roleGrantsCapability } from "../auth";
 
 // ---------------------------------------------------------------------------
 // Row shapes (snake_case matches migration 001)
@@ -1385,8 +1394,15 @@ function roundSeconds(value: string | number): number {
   return Math.round(Number(value) * 1000) / 1000;
 }
 
-/** The live store implements both the execution surface and self-serve account provisioning. */
-export interface LiveStore extends ExecutionStore, AccountProvisioningStore {}
+/**
+ * The live store implements the execution surface, self-serve account provisioning, membership
+ * management (per-Space authorization surface) and account security (verification, reset).
+ */
+export interface LiveStore
+  extends ExecutionStore,
+    AccountProvisioningStore,
+    MembershipStore,
+    AccountSecurityStore {}
 
 /**
  * Tenant guard for command targets: the target row must belong to the caller's organization.
@@ -1407,6 +1423,151 @@ function assertTenant(
     throw new StoreError(code, message, 404, details);
   }
 }
+
+
+/**
+ * Per-Space authorization boundary (2026-12-20). Capabilities say WHAT a principal may do;
+ * the membership row says WHERE: a membership carries a Goal Space (goal_id, NOT NULL) and
+ * optionally a Source Space (source_space_id). A null source_space_id covers the whole Goal
+ * Space; a non-null one covers only that Source Space.
+ *
+ * Checked from the database on every command (not from the token's grants) so a revoked or
+ * narrowed membership takes effect on the next request. The session layer (lib/auth.ts
+ * principalCoversScope) enforces the same rule for handlers that do not go through a store
+ * command (document extraction).
+ *
+ * - A principal with NO active membership in the organization is the self-serve bootstrap
+ *   (the session layer grants it goal.create only) or an internal fixture context: allowed
+ *   here, gated at the handler's capability check.
+ * - Otherwise a membership must cover the target Goal Space and Source Space and its role
+ *   must grant the capability; anything else is 403 FORBIDDEN with the scope in details.
+ */
+async function assertScope(
+  executor: DbExecutor,
+  ctx: CommandContext,
+  capability: string,
+  goalId: string,
+  sourceSpaceId: string | null,
+): Promise<void> {
+  if (ctx.simulated) return;
+  // Memberships are a human RBAC boundary. Agent principals are authorized by their
+  // mandates and the execution rules, not by memberships, so they fall through here.
+  const principal = await executor.query<{ principal_type: string }>(
+    "select principal_type from principals where id = $1 and organization_id = $2",
+    [ctx.principalId, ctx.organizationId],
+  );
+  if (principal.rows[0]?.principal_type === "agent") return;
+  const result = await executor.query<{
+    role: string;
+    goal_id: string;
+    source_space_id: string | null;
+  }>(
+    `select role, goal_id, source_space_id
+       from memberships
+      where principal_id = $1 and organization_id = $2 and status = 'active'`,
+    [ctx.principalId, ctx.organizationId],
+  );
+  if (result.rows.length === 0) {
+    // No active membership anywhere in the organization: the principal holds only the
+    // bootstrap grant (goal.create), which never reaches a scoped command. Deny — a revoked
+    // member (zero remaining grants) must not fall through as if it were a fresh signup.
+    throw new StoreError(
+      "FORBIDDEN",
+      "Your role does not cover this operation in the target Source Space.",
+      403,
+      { capability, goal_id: goalId, source_space_id: sourceSpaceId },
+    );
+  }
+  const covered = result.rows.some(
+    (grant) =>
+      grant.goal_id === goalId &&
+      (grant.source_space_id === null || grant.source_space_id === sourceSpaceId) &&
+      roleGrantsCapability(grant.role, capability),
+  );
+  if (!covered) {
+    throw new StoreError(
+      "FORBIDDEN",
+      "Your role does not cover this operation in the target Source Space.",
+      403,
+      { capability, goal_id: goalId, source_space_id: sourceSpaceId },
+    );
+  }
+}
+
+/**
+ * No privilege escalation through membership grants: the caller may only grant a role whose
+ * capabilities are a subset of the caller's own capabilities at that scope (a wildcard
+ * grantee role needs a wildcard caller). A bootstrap principal (no memberships) holds
+ * nothing to grant from, so it is denied.
+ */
+async function assertCanGrantRole(
+  executor: DbExecutor,
+  ctx: CommandContext,
+  goalId: string,
+  sourceSpaceId: string | null,
+  role: MembershipRole,
+): Promise<void> {
+  const result = await executor.query<{ role: string; goal_id: string; source_space_id: string | null }>(
+    `select role, goal_id, source_space_id
+       from memberships
+      where principal_id = $1 and organization_id = $2 and status = 'active'`,
+    [ctx.principalId, ctx.organizationId],
+  );
+  const callerCaps = new Set<string>();
+  for (const grant of result.rows) {
+    if (grant.goal_id !== goalId) continue;
+    if (grant.source_space_id !== null && grant.source_space_id !== sourceSpaceId) continue;
+    for (const capability of ROLE_CAPABILITIES[grant.role] ?? []) callerCaps.add(capability);
+  }
+  const targetCaps = ROLE_CAPABILITIES[role] ?? [];
+  const escalates =
+    !callerCaps.has("*") &&
+    (targetCaps.includes("*") || targetCaps.some((capability) => !callerCaps.has(capability)));
+  if (escalates) {
+    throw new StoreError(
+      "FORBIDDEN",
+      "You cannot grant a role with capabilities you do not hold at this scope.",
+      403,
+      { reason: "role_escalation", role, goal_id: goalId, source_space_id: sourceSpaceId },
+    );
+  }
+}
+
+function mapMembershipRow(row: {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  source_space_id: string | null;
+  principal_id: string;
+  email: string | null;
+  display_name: string;
+  role: MembershipRole;
+  status: "active" | "revoked";
+  granted_by_principal_id: string;
+  created_at: Date | string;
+  revoked_at: Date | string | null;
+}): MembershipRecord {
+  return {
+    id: row.id,
+    organization_id: row.organization_id,
+    goal_id: row.goal_id,
+    source_space_id: row.source_space_id,
+    principal_id: row.principal_id,
+    email: row.email,
+    display_name: row.display_name,
+    role: row.role,
+    status: row.status,
+    granted_by_principal_id: row.granted_by_principal_id,
+    created_at: typeof row.created_at === "string" ? row.created_at : row.created_at.toISOString(),
+    revoked_at:
+      row.revoked_at === null
+        ? null
+        : typeof row.revoked_at === "string"
+          ? row.revoked_at
+          : row.revoked_at.toISOString(),
+  };
+}
+
 
 function buildLiveStore(resolveDb: () => DbClient): LiveStore {
   async function withDb<T>(
@@ -1444,6 +1605,30 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
           });
           if (idem.kind === "conflict") throw idempotencyConflict(operation);
           if (idem.kind === "replay") return idem.response as CommandResult<GoalRecord>;
+
+          // Email verification gate: an unverified account may hold ONE Goal Space (its
+          // first). Creating a second one requires a verified email address.
+          if (!ctx.simulated) {
+            const verification = await tx.query<{ email_verified_at: Date | string | null }>(
+              "select email_verified_at from principals where id = $1 and organization_id = $2",
+              [ctx.principalId, ctx.organizationId],
+            );
+            const verified = verification.rows[0]?.email_verified_at !== null && verification.rows[0] !== undefined;
+            if (!verified) {
+              const owned = await tx.query<{ count: number }>(
+                "select count(*)::int as count from goal_spaces where owner_principal_id = $1 and organization_id = $2",
+                [ctx.principalId, ctx.organizationId],
+              );
+              if (Number(owned.rows[0]?.count ?? 0) >= 1) {
+                throw new StoreError(
+                  "EMAIL_VERIFICATION_REQUIRED",
+                  "Verify your email address to create more than one Goal Space.",
+                  403,
+                  { principal_id: ctx.principalId },
+                );
+              }
+            }
+          }
 
           const definition = input.definition_of_done.map((criterion) => ({
             id: criterion.id,
@@ -1554,6 +1739,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             });
           }
           assertTenant(goalResult.rows[0].organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: goalId });
+          await assertScope(tx, ctx, "space.create", goalId, null);
 
           const parentSpaceId = input.parent_space_id ?? null;
           if (parentSpaceId !== null) {
@@ -1662,6 +1848,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             });
           }
           assertTenant(goalResult.rows[0].organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: input.goal_id });
+          await assertScope(tx, ctx, "coordination.create", input.goal_id, input.requester_space_id);
           const requesterResult = await tx.query<{ id: string; goal_id: string }>(
             "select id, goal_id from source_spaces where id = $1",
             [input.requester_space_id],
@@ -1783,6 +1970,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             });
           }
           assertTenant(goal.organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: goalId });
+          await assertScope(tx, ctx, "task.create", goalId, sourceSpaceId);
           const spaceResult = await tx.query<{ id: string; goal_id: string }>(
             "select id, goal_id from source_spaces where id = $1",
             [sourceSpaceId],
@@ -1935,6 +2123,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               { dependent_task_id: input.dependent_task_id, goal_id: goalId },
             );
           }
+          await assertScope(tx, ctx, "dependency.create", goalId, dependent.source_space_id);
 
           // Prerequisite existence/scope by type (doc 05 §8).
           if (input.prerequisite_type === "task") {
@@ -2115,6 +2304,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             });
           }
           assertTenant(current.organization_id, ctx, "TASK_NOT_FOUND", "Task not found or not visible.", { task_id: taskId });
+          await assertScope(tx, ctx, "task.transition", current.goal_id, current.source_space_id);
 
           const fromStatus = current.status;
           const toStatus = input.status;
@@ -2272,6 +2462,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             });
           }
           assertTenant(goal.organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: goalId });
+          await assertScope(tx, ctx, "mandate.issue", goalId, sourceSpaceId);
           const spaceResult = await tx.query<{ id: string; goal_id: string }>(
             "select id, goal_id from source_spaces where id = $1",
             [sourceSpaceId],
@@ -2400,6 +2591,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             );
           }
           assertTenant(current.organization_id, ctx, "COORDINATION_REQUEST_NOT_FOUND", "Coordination request not found or not visible.", { request_id: requestId });
+          await assertScope(tx, ctx, "coordination.respond", current.goal_id, current.target_space_id);
           if (current.state !== "open") {
             throw new StoreError(
               "COORDINATION_REQUEST_NOT_ACKNOWLEDGEABLE",
@@ -2491,6 +2683,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             );
           }
           assertTenant(current.organization_id, ctx, "COORDINATION_REQUEST_NOT_FOUND", "Coordination request not found or not visible.", { request_id: requestId });
+          await assertScope(tx, ctx, "coordination.respond", current.goal_id, current.target_space_id);
           const respondableStates = ["open", "acknowledged", "in_progress"];
           if (!respondableStates.includes(current.state)) {
             throw new StoreError(
@@ -2713,6 +2906,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             );
           }
           assertTenant(current.organization_id, ctx, "COORDINATION_REQUEST_NOT_FOUND", "Coordination request not found or not visible.", { request_id: requestId });
+          await assertScope(tx, ctx, "coordination.respond", current.goal_id, current.target_space_id);
           const declinableStates = ["open", "acknowledged", "in_progress"];
           if (!declinableStates.includes(current.state)) {
             throw new StoreError(
@@ -2797,6 +2991,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             });
           }
           assertTenant(goalRow.organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: goalId });
+          await assertScope(tx, ctx, "dossier.assemble", goalId, null);
           const goal = mapGoal(goalRow);
 
           // 2. Accepted versions of the goal — the only composable basis.
@@ -3748,9 +3943,15 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
           );
           await tx.query(
             `insert into principals (
-               id, organization_id, principal_type, display_name, auth_user_id, status
-             ) values ($1, $2, 'human', $3, $4, 'active')`,
-            [principalId, organizationId, input.display_name.trim(), input.auth_user_id],
+               id, organization_id, principal_type, display_name, auth_user_id, email, status
+             ) values ($1, $2, 'human', $3, $4, $5, 'active')`,
+            [
+              principalId,
+              organizationId,
+              input.display_name.trim(),
+              input.auth_user_id,
+              input.email.trim().toLowerCase(),
+            ],
           );
           return {
             principal_id: principalId,
@@ -3759,6 +3960,489 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
           };
         }),
       );
+    },
+
+    // -----------------------------------------------------------------------
+    // Account security: identity lookup, single-use tokens, recovery codes
+    // -----------------------------------------------------------------------
+
+    async findAccountByEmail(email: string): Promise<AccountIdentityRecord | null> {
+      return withDb("findAccountByEmail", async (db) => {
+        const result = await db.query<{
+          id: string;
+          organization_id: string;
+          auth_user_id: string | null;
+          email: string | null;
+          display_name: string;
+          email_verified_at: Date | string | null;
+        }>(
+          `select id, organization_id, auth_user_id, email, display_name, email_verified_at
+             from principals
+            where lower(email) = lower($1) and status = 'active' and principal_type = 'human'
+            limit 1`,
+          [email.trim()],
+        );
+        const row = result.rows[0];
+        if (!row) return null;
+        return {
+          principal_id: row.id,
+          organization_id: row.organization_id,
+          auth_user_id: row.auth_user_id,
+          email: row.email,
+          display_name: row.display_name,
+          email_verified_at:
+            row.email_verified_at === null
+              ? null
+              : typeof row.email_verified_at === "string"
+                ? row.email_verified_at
+                : row.email_verified_at.toISOString(),
+        };
+      });
+    },
+
+    async getAccountIdentity(
+      principalId: string,
+      organizationId: string,
+    ): Promise<AccountIdentityRecord | null> {
+      return withDb("getAccountIdentity", async (db) => {
+        const result = await db.query<{
+          id: string;
+          organization_id: string;
+          auth_user_id: string | null;
+          email: string | null;
+          display_name: string;
+          email_verified_at: Date | string | null;
+        }>(
+          `select id, organization_id, auth_user_id, email, display_name, email_verified_at
+             from principals
+            where id = $1 and organization_id = $2
+            limit 1`,
+          [principalId, organizationId],
+        );
+        const row = result.rows[0];
+        if (!row) return null;
+        return {
+          principal_id: row.id,
+          organization_id: row.organization_id,
+          auth_user_id: row.auth_user_id,
+          email: row.email,
+          display_name: row.display_name,
+          email_verified_at:
+            row.email_verified_at === null
+              ? null
+              : typeof row.email_verified_at === "string"
+                ? row.email_verified_at
+                : row.email_verified_at.toISOString(),
+        };
+      });
+    },
+
+    async createAuthToken(input: AuthTokenCreateInput): Promise<void> {
+      await withDb("createAuthToken", async (db) => {
+        await db.query(
+          `insert into auth_tokens (organization_id, principal_id, purpose, token_hash, expires_at)
+           values ($1, $2, $3, $4, $5::timestamptz)`,
+          [input.organization_id, input.principal_id, input.purpose, input.token_hash, input.expires_at],
+        );
+      });
+    },
+
+    async consumeAuthToken(
+      purpose: AuthTokenPurpose,
+      tokenHash: string,
+    ): Promise<{ principal_id: string; organization_id: string } | null> {
+      return withDb("consumeAuthToken", async (db) => {
+        const result = await db.query<{ principal_id: string; organization_id: string }>(
+          `update auth_tokens
+              set consumed_at = now()
+            where purpose = $1 and token_hash = $2
+              and consumed_at is null and expires_at > now()
+            returning principal_id, organization_id`,
+          [purpose, tokenHash],
+        );
+        return result.rows[0] ?? null;
+      });
+    },
+
+    async markEmailVerified(principalId: string, organizationId: string): Promise<boolean> {
+      return withDb("markEmailVerified", async (db) => {
+        const result = await db.query<{ id: string }>(
+          `update principals
+              set email_verified_at = now(), updated_at = now()
+            where id = $1 and organization_id = $2 and email_verified_at is null
+            returning id`,
+          [principalId, organizationId],
+        );
+        return result.rows.length > 0;
+      });
+    },
+
+    async countOwnedGoals(principalId: string, organizationId: string): Promise<number> {
+      return withDb("countOwnedGoals", async (db) => {
+        const result = await db.query<{ count: number | string }>(
+          `select count(*)::int as count
+             from goal_spaces
+            where owner_principal_id = $1 and organization_id = $2`,
+          [principalId, organizationId],
+        );
+        return Number(result.rows[0]?.count ?? 0);
+      });
+    },
+
+    async replaceRecoveryCodes(
+      principalId: string,
+      organizationId: string,
+      codeHashes: readonly string[],
+    ): Promise<void> {
+      await withDb("replaceRecoveryCodes", (db) =>
+        db.transaction(async (tx) => {
+          await tx.query("delete from recovery_codes where principal_id = $1", [principalId]);
+          for (const hash of codeHashes) {
+            await tx.query(
+              `insert into recovery_codes (organization_id, principal_id, code_hash)
+               values ($1, $2, $3)`,
+              [organizationId, principalId, hash],
+            );
+          }
+        }),
+      );
+    },
+
+    async consumeRecoveryCode(
+      email: string,
+      codeHash: string,
+    ): Promise<{ principal_id: string; organization_id: string } | null> {
+      return withDb("consumeRecoveryCode", (db) =>
+        db.transaction(async (tx) => {
+          const principal = await tx.query<{ id: string; organization_id: string }>(
+            `select id, organization_id from principals
+              where lower(email) = lower($1) and status = 'active' and principal_type = 'human'
+              limit 1`,
+            [email.trim()],
+          );
+          const owner = principal.rows[0];
+          if (!owner) return null;
+          const consumed = await tx.query<{ principal_id: string; organization_id: string }>(
+            `update recovery_codes
+                set consumed_at = now()
+              where principal_id = $1 and code_hash = $2 and consumed_at is null
+              returning principal_id, organization_id`,
+            [owner.id, codeHash],
+          );
+          return consumed.rows[0] ?? null;
+        }),
+      );
+    },
+
+    // -----------------------------------------------------------------------
+    // Membership management (per-Space authorization surface)
+    // -----------------------------------------------------------------------
+
+    async grantMembership(
+      goalId: string,
+      input: MembershipGrantInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<MembershipRecord>> {
+      return withDb("grantMembership", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "member.grant";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { goalId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") return idem.response as CommandResult<MembershipRecord>;
+
+          const goalResult = await tx.query<{ id: string; organization_id: string }>(
+            "select id, organization_id from goal_spaces where id = $1",
+            [goalId],
+          );
+          if (!goalResult.rows[0]) {
+            throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+              goal_id: goalId,
+            });
+          }
+          assertTenant(
+            goalResult.rows[0].organization_id,
+            ctx,
+            "GOAL_NOT_FOUND",
+            "Goal Space not found or not visible.",
+            { goal_id: goalId },
+          );
+
+          const sourceSpaceId = input.source_space_id ?? null;
+          if (sourceSpaceId !== null) {
+            const spaceResult = await tx.query<{ id: string; goal_id: string }>(
+              "select id, goal_id from source_spaces where id = $1",
+              [sourceSpaceId],
+            );
+            const space = spaceResult.rows[0];
+            if (!space) {
+              throw new StoreError("SOURCE_SPACE_NOT_FOUND", "Source Space not found or not visible.", 404, {
+                source_space_id: sourceSpaceId,
+              });
+            }
+            if (space.goal_id !== goalId) {
+              throw new StoreError(
+                "SOURCE_SPACE_GOAL_MISMATCH",
+                "source_space_id must reference a Source Space in the same Goal Space.",
+                422,
+                { source_space_id: sourceSpaceId, goal_id: goalId },
+              );
+            }
+          }
+
+          await assertScope(tx, ctx, "member.grant", goalId, sourceSpaceId);
+          await assertCanGrantRole(tx, ctx, goalId, sourceSpaceId, input.role);
+
+          const memberResult = await tx.query<{ id: string; display_name: string; email: string | null }>(
+            `select id, display_name, email from principals
+              where lower(email) = lower($1) and organization_id = $2
+                and status = 'active' and principal_type = 'human'
+              limit 1`,
+            [input.email.trim(), ctx.organizationId],
+          );
+          const member = memberResult.rows[0];
+          if (!member) {
+            throw new StoreError(
+              "PRINCIPAL_NOT_FOUND",
+              "No active human member with that email in this organization.",
+              404,
+              { email: input.email.trim().toLowerCase() },
+            );
+          }
+
+          const existing = await tx.query<{ id: string }>(
+            `select id from memberships
+              where goal_id = $1 and principal_id = $2 and status = 'active'
+                and ${sourceSpaceId === null ? "source_space_id is null" : "source_space_id = $3"}
+              limit 1`,
+            sourceSpaceId === null ? [goalId, member.id] : [goalId, member.id, sourceSpaceId],
+          );
+          if (existing.rows[0]) {
+            throw new StoreError(
+              "MEMBERSHIP_ALREADY_EXISTS",
+              "That member already holds this role at this scope.",
+              409,
+              { goal_id: goalId, source_space_id: sourceSpaceId },
+            );
+          }
+
+          const inserted = await tx.query<{
+            id: string;
+            organization_id: string;
+            goal_id: string;
+            source_space_id: string | null;
+            principal_id: string;
+            role: MembershipRole;
+            status: "active" | "revoked";
+            granted_by_principal_id: string;
+            created_at: Date | string;
+            revoked_at: Date | string | null;
+          }>(
+            `insert into memberships (
+               organization_id, goal_id, source_space_id, principal_id, role, status,
+               granted_by_principal_id
+             ) values ($1, $2, $3, $4, $5, 'active', $6)
+             returning *`,
+            [ctx.organizationId, goalId, sourceSpaceId, member.id, input.role, ctx.principalId],
+          );
+          const row = inserted.rows[0];
+          if (!row) throw new Error("membership insert returned no row");
+          const record = mapMembershipRow({
+            ...row,
+            email: member.email,
+            display_name: member.display_name,
+          });
+          const event = await insertEvent(tx, {
+            organizationId: ctx.organizationId,
+            goalId,
+            sourceSpaceId,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "membership.granted",
+            aggregateType: "membership",
+            aggregateId: record.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              membership_id: record.id,
+              principal_id: record.principal_id,
+              role: record.role,
+              goal_id: goalId,
+              source_space_id: sourceSpaceId,
+              simulated: false,
+            },
+          });
+          const result: CommandResult<MembershipRecord> = { data: record, event };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async revokeMembership(
+      membershipId: string,
+      ctx: CommandContext,
+    ): Promise<CommandResult<MembershipRecord>> {
+      return withDb("revokeMembership", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "member.revoke";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { membershipId }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") return idem.response as CommandResult<MembershipRecord>;
+
+          const currentResult = await tx.query<{
+            id: string;
+            organization_id: string;
+            goal_id: string;
+            source_space_id: string | null;
+            principal_id: string;
+            role: MembershipRole;
+            status: "active" | "revoked";
+            granted_by_principal_id: string;
+            created_at: Date | string;
+            revoked_at: Date | string | null;
+            display_name: string;
+            email: string | null;
+          }>(
+            `select m.*, p.display_name, p.email
+               from memberships m
+               join principals p on p.id = m.principal_id
+              where m.id = $1
+              for update of m`,
+            [membershipId],
+          );
+          const current = currentResult.rows[0];
+          if (!current) {
+            throw new StoreError("MEMBERSHIP_NOT_FOUND", "Membership not found or not visible.", 404, {
+              membership_id: membershipId,
+            });
+          }
+          assertTenant(current.organization_id, ctx, "MEMBERSHIP_NOT_FOUND", "Membership not found or not visible.", {
+            membership_id: membershipId,
+          });
+          await assertScope(tx, ctx, "member.revoke", current.goal_id, current.source_space_id);
+          await assertCanGrantRole(tx, ctx, current.goal_id, current.source_space_id, current.role);
+          if (current.status === "revoked") {
+            throw new StoreError(
+              "MEMBERSHIP_ALREADY_REVOKED",
+              "That membership is already revoked.",
+              409,
+              { membership_id: membershipId },
+            );
+          }
+          // Never revoke the last active goal-wide owner of a goal.
+          if (current.role === "owner" && current.source_space_id === null) {
+            const owners = await tx.query<{ count: number }>(
+              `select count(*)::int as count from memberships
+                where goal_id = $1 and role = 'owner' and source_space_id is null and status = 'active'`,
+              [current.goal_id],
+            );
+            if (Number(owners.rows[0]?.count ?? 0) <= 1) {
+              throw new StoreError(
+                "FORBIDDEN",
+                "The last goal-wide owner cannot be removed.",
+                409,
+                { reason: "last_owner", membership_id: membershipId },
+              );
+            }
+          }
+          const updated = await tx.query<{
+            id: string;
+            organization_id: string;
+            goal_id: string;
+            source_space_id: string | null;
+            principal_id: string;
+            role: MembershipRole;
+            status: "active" | "revoked";
+            granted_by_principal_id: string;
+            created_at: Date | string;
+            revoked_at: Date | string | null;
+          }>(
+            `update memberships set status = 'revoked', revoked_at = now()
+              where id = $1 and status = 'active'
+              returning *`,
+            [membershipId],
+          );
+          const row = updated.rows[0];
+          if (!row) throw new Error("membership revoke returned no row");
+          const record = mapMembershipRow({
+            ...row,
+            email: current.email,
+            display_name: current.display_name,
+          });
+          const event = await insertEvent(tx, {
+            organizationId: ctx.organizationId,
+            goalId: record.goal_id,
+            sourceSpaceId: record.source_space_id,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "membership.revoked",
+            aggregateType: "membership",
+            aggregateId: record.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              membership_id: record.id,
+              principal_id: record.principal_id,
+              role: record.role,
+              goal_id: record.goal_id,
+              source_space_id: record.source_space_id,
+              simulated: false,
+            },
+          });
+          const result: CommandResult<MembershipRecord> = { data: record, event };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async listMemberships(goalId: string, organizationId?: string): Promise<MembershipRecord[]> {
+      return withDb("listMemberships", async (db) => {
+        const goalResult =
+          organizationId === undefined
+            ? await db.query<{ id: string }>("select id from goal_spaces where id = $1", [goalId])
+            : await db.query<{ id: string }>(
+                "select id from goal_spaces where id = $1 and organization_id = $2",
+                [goalId, organizationId],
+              );
+        if (!goalResult.rows[0]) {
+          throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+            goal_id: goalId,
+          });
+        }
+        const result = await db.query<{
+          id: string;
+          organization_id: string;
+          goal_id: string;
+          source_space_id: string | null;
+          principal_id: string;
+          role: MembershipRole;
+          status: "active" | "revoked";
+          granted_by_principal_id: string;
+          created_at: Date | string;
+          revoked_at: Date | string | null;
+          display_name: string;
+          email: string | null;
+        }>(
+          `select m.*, p.display_name, p.email
+             from memberships m
+             join principals p on p.id = m.principal_id
+            where m.goal_id = $1
+            order by m.created_at asc, m.id asc`,
+          [goalId],
+        );
+        return result.rows.map(mapMembershipRow);
+      });
     },
 
     async createDocument(
@@ -3788,6 +4472,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             });
           }
           assertTenant(goalResult.rows[0].organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: goalId });
+          await assertScope(tx, ctx, "document.create", goalId, input.source_space_id ?? null);
           const sourceSpaceId = input.source_space_id ?? null;
           if (sourceSpaceId !== null) {
             const spaceResult = await tx.query<{ id: string; goal_id: string }>(
@@ -4103,11 +4788,25 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               { artifact_version_id: versionId },
             );
           }
-          const ownerResult = await tx.query<{ organization_id: string }>(
-            "select organization_id from artifacts where id = $1",
+          const ownerResult = await tx.query<{
+            organization_id: string;
+            goal_id: string;
+            source_space_id: string | null;
+          }>(
+            "select organization_id, goal_id, source_space_id from artifacts where id = $1",
             [current.artifact_id],
           );
-          assertTenant(ownerResult.rows[0]?.organization_id, ctx, "ARTIFACT_VERSION_NOT_FOUND", "Artifact version not found or not visible.", { artifact_version_id: versionId });
+          const owner = ownerResult.rows[0];
+          if (!owner) {
+            throw new StoreError(
+              "ARTIFACT_VERSION_NOT_FOUND",
+              "Artifact version not found or not visible.",
+              404,
+              { artifact_version_id: versionId },
+            );
+          }
+          assertTenant(owner.organization_id, ctx, "ARTIFACT_VERSION_NOT_FOUND", "Artifact version not found or not visible.", { artifact_version_id: versionId });
+          await assertScope(tx, ctx, "artifact.submit", owner.goal_id, owner.source_space_id);
           if (current.status !== "draft") {
             throw new StoreError(
               "ARTIFACT_VERSION_NOT_SUBMITTABLE",
@@ -4233,6 +4932,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             });
           }
           assertTenant(task.organization_id, ctx, "TASK_NOT_FOUND", "Task not found or not visible.", { task_id: input.task_id });
+          await assertScope(tx, ctx, "task.execute", task.goal_id, task.source_space_id);
           const mandateResult = await tx.query<MandateRow>(
             "select * from mandates where id = $1",
             [input.mandate_id],
@@ -4409,6 +5109,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             });
           }
           assertTenant(executionRow.organization_id, ctx, "EXECUTION_NOT_FOUND", "Execution not found or not visible.", { execution_id: executionId });
+          await assertScope(tx, ctx, "task.execute", executionRow.goal_id, executionRow.source_space_id);
           if (executionRow.status !== "running") {
             throw new StoreError(
               "EXECUTION_STATE_INVALID",
@@ -4700,6 +5401,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             });
           }
           assertTenant(current.organization_id, ctx, "EXECUTION_NOT_FOUND", "Execution not found or not visible.", { execution_id: executionId });
+          await assertScope(tx, ctx, "task.execute", current.goal_id, current.source_space_id);
           if (current.status !== "running") {
             throw new StoreError(
               "EXECUTION_STATE_INVALID",
@@ -4827,11 +5529,25 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               { artifact_version_id: artifactVersionId },
             );
           }
-          const ownerResult = await tx.query<{ organization_id: string }>(
-            "select organization_id from artifacts where id = $1",
+          const ownerResult = await tx.query<{
+            organization_id: string;
+            goal_id: string;
+            source_space_id: string | null;
+          }>(
+            "select organization_id, goal_id, source_space_id from artifacts where id = $1",
             [versionRow.artifact_id],
           );
-          assertTenant(ownerResult.rows[0]?.organization_id, ctx, "ARTIFACT_VERSION_NOT_FOUND", "Artifact version not found or not visible.", { artifact_version_id: artifactVersionId });
+          const owner = ownerResult.rows[0];
+          if (!owner) {
+            throw new StoreError(
+              "ARTIFACT_VERSION_NOT_FOUND",
+              "Artifact version not found or not visible.",
+              404,
+              { artifact_version_id: artifactVersionId },
+            );
+          }
+          assertTenant(owner.organization_id, ctx, "ARTIFACT_VERSION_NOT_FOUND", "Artifact version not found or not visible.", { artifact_version_id: artifactVersionId });
+          await assertScope(tx, ctx, "verification.run", owner.goal_id, owner.source_space_id);
           if (Date.parse(input.completed_at) < Date.parse(input.started_at)) {
             throw new StoreError(
               "VALIDATION_FAILED",
@@ -4936,11 +5652,25 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               { artifact_version_id: artifactVersionId },
             );
           }
-          const ownerResult = await tx.query<{ organization_id: string }>(
-            "select organization_id from artifacts where id = $1",
+          const ownerResult = await tx.query<{
+            organization_id: string;
+            goal_id: string;
+            source_space_id: string | null;
+          }>(
+            "select organization_id, goal_id, source_space_id from artifacts where id = $1",
             [versionRow.artifact_id],
           );
-          assertTenant(ownerResult.rows[0]?.organization_id, ctx, "ARTIFACT_VERSION_NOT_FOUND", "Artifact version not found or not visible.", { artifact_version_id: artifactVersionId });
+          const owner = ownerResult.rows[0];
+          if (!owner) {
+            throw new StoreError(
+              "ARTIFACT_VERSION_NOT_FOUND",
+              "Artifact version not found or not visible.",
+              404,
+              { artifact_version_id: artifactVersionId },
+            );
+          }
+          assertTenant(owner.organization_id, ctx, "ARTIFACT_VERSION_NOT_FOUND", "Artifact version not found or not visible.", { artifact_version_id: artifactVersionId });
+          await assertScope(tx, ctx, "acceptance.decide", owner.goal_id, owner.source_space_id);
           // Mirror of acceptance_decision_guard (migration 001): version state, run
           // ownership, reviewer type. The route enforces these first; this store check is
           // the second line, the trigger the third.

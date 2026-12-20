@@ -5,6 +5,7 @@ import { Fira_Code, Fira_Sans } from "next/font/google";
 import "./globals.css";
 import { ModeBanner } from "@/components/ModeBanner";
 import { SessionNav } from "@/components/SessionNav";
+import { VerificationBanner } from "@/components/VerificationBanner";
 import { getConfig, publicConfigSummary } from "@/lib/config";
 
 const firaSans = Fira_Sans({
@@ -51,6 +52,7 @@ export default function RootLayout({ children }: { children: ReactNode }) {
           </Link>
           <SessionNav />
         </header>
+        <VerificationBanner />
         <main className="shell">{children}</main>
         <footer className="site-footer">
           SpaceCoord buildathon scaffold. Vendor material in this repository is fictional

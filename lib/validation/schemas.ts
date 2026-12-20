@@ -339,3 +339,36 @@ export const dossierAssembleSchema = z
 
 export type TaskTransitionInput = z.infer<typeof taskTransitionSchema>;
 export type DossierAssembleInput = z.infer<typeof dossierAssembleSchema>;
+
+// ---------------------------------------------------------------------------
+// Membership management (per-Space authorization surface, 2026-12-20)
+// ---------------------------------------------------------------------------
+
+const MEMBER_EMAIL_PATTERN = /^[^@\s]+@[^@\s]+\.[^@\s]{2,}$/;
+
+export const membershipRoleSchema = z.enum([
+  "owner",
+  "space_lead",
+  "contributor",
+  "reviewer",
+  "observer",
+]);
+
+/** POST /api/v1/goals/{goalId}/memberships */
+export const membershipGrantSchema = z
+  .object({
+    email: z
+      .string()
+      .trim()
+      .min(3)
+      .max(254)
+      .regex(MEMBER_EMAIL_PATTERN, "must be a valid email address"),
+    role: membershipRoleSchema,
+    source_space_id: z.string().uuid().nullable().optional(),
+  })
+  .strict();
+
+/** POST /api/v1/memberships/{membershipId}/revoke — empty body. */
+export const membershipRevokeSchema = z.object({}).strict();
+
+export type MembershipGrantRequest = z.infer<typeof membershipGrantSchema>;

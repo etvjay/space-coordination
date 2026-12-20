@@ -3,6 +3,7 @@ import {
   capabilitiesFromRoles,
   getSessionPrincipal,
   isJwtShaped,
+  principalCoversScope,
   principalHasCapability,
   type AuthDeps,
   type PrincipalLookupRow,
@@ -227,5 +228,95 @@ describe("auth helpers", () => {
     expect(both).toContain("goal.read");
     expect(capabilitiesFromRoles(["unknown-role"])).toEqual([]);
     expect(capabilitiesFromRoles([])).toEqual([]);
+  });
+});
+
+describe("per-Source-Space scope helpers", () => {
+  beforeEach(() => {
+    savedEnv = {};
+    for (const key of TOUCHED_ENV_KEYS) savedEnv[key] = process.env[key];
+    delete process.env.SPACECOORD_MODE;
+    delete process.env.SPACECOORD_DEMO_SESSION_TOKEN;
+    for (const [key, value] of Object.entries(LIVE_MODE_ENV)) process.env[key] = value;
+  });
+
+  afterEach(() => {
+    for (const key of TOUCHED_ENV_KEYS) {
+      const value = savedEnv[key];
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  it("a space-scoped grant covers its Source Space only; goal-wide covers every space of that goal", () => {
+    const scoped = {
+      principalId: "p1",
+      organizationId: "o1",
+      principalType: "human" as const,
+      displayName: "Space lead",
+      simulated: false,
+      authenticated: true,
+      capabilities: ["task.create", "task.transition"],
+      grants: [{ role: "space_lead", goalId: "goal-1", sourceSpaceId: "space-1" }],
+    };
+    expect(principalCoversScope(scoped, "task.create", "goal-1", "space-1")).toBe(true);
+    expect(principalCoversScope(scoped, "task.create", "goal-1", "space-2")).toBe(false);
+    // A goal-wide target (null space) needs a goal-wide membership.
+    expect(principalCoversScope(scoped, "task.create", "goal-1", null)).toBe(false);
+    // The role must grant the capability too.
+    expect(principalCoversScope(scoped, "space.create", "goal-1", "space-1")).toBe(false);
+    // A grant on another goal covers nothing here.
+    expect(principalCoversScope(scoped, "task.create", "goal-2", "space-1")).toBe(false);
+
+    const goalWideOwner = {
+      ...scoped,
+      capabilities: ["*"],
+      grants: [{ role: "owner", goalId: "goal-1", sourceSpaceId: null }],
+    };
+    expect(principalCoversScope(goalWideOwner, "space.create", "goal-1", null)).toBe(true);
+    expect(principalCoversScope(goalWideOwner, "acceptance.decide", "goal-1", "space-2")).toBe(true);
+    // Even an owner membership is scoped to its Goal Space.
+    expect(principalCoversScope(goalWideOwner, "task.create", "goal-2", "space-1")).toBe(false);
+  });
+
+  it("a fresh signup (no grants) covers nothing; a hand-built principal without grants falls back to its capability list", () => {
+    const bootstrap = {
+      principalId: "p2",
+      organizationId: "o1",
+      principalType: "human" as const,
+      displayName: "Fresh signup",
+      simulated: false,
+      authenticated: true,
+      capabilities: ["goal.create"],
+      grants: [],
+    };
+    expect(principalCoversScope(bootstrap, "goal.create", "goal-1", null)).toBe(false);
+    expect(principalCoversScope(bootstrap, "task.create", "goal-1", "space-1")).toBe(false);
+
+    const literal = {
+      principalId: "p3",
+      organizationId: "o1",
+      principalType: "human" as const,
+      displayName: "Literal without grants",
+      simulated: false,
+      authenticated: true,
+      capabilities: ["*"],
+    };
+    expect(principalCoversScope(literal, "acceptance.decide", "goal-1", "space-1")).toBe(true);
+  });
+
+  it("resolves the scoped grants from the membership lookup onto the session principal", async () => {
+    const scoped: PrincipalLookupRow = {
+      ...ACTIVE_OWNER,
+      roles: ["reviewer"],
+      grants: [{ role: "reviewer", goalId: "goal-1", sourceSpaceId: "space-1" }],
+    };
+    const principal = await getSessionPrincipal(
+      bearerRequest(JWT_TOKEN),
+      deps({ findPrincipalWithRoles: async () => scoped }),
+    );
+    expect(principal?.grants).toEqual([{ role: "reviewer", goalId: "goal-1", sourceSpaceId: "space-1" }]);
+    expect(principalCoversScope(principal!, "acceptance.decide", "goal-1", "space-1")).toBe(true);
+    expect(principalCoversScope(principal!, "acceptance.decide", "goal-1", "space-2")).toBe(false);
   });
 });

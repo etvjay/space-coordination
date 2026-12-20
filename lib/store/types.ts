@@ -357,7 +357,16 @@ export type StoreErrorCode =
   // Public demo-run invariants, enforced inside the createExecution transaction
   // (2026-12-20 hardening: race-safe budget + single-in-flight guard).
   | "DEMO_RUN_ALREADY_RUNNING"
-  | "DEMO_RUN_BUDGET_EXCEEDED";
+  | "DEMO_RUN_BUDGET_EXCEEDED"
+  // Per-Space authorization (2026-12-20): the caller's membership does not cover the target.
+  | "FORBIDDEN"
+  // Membership management + account security (2026-12-20).
+  | "MEMBERSHIP_ALREADY_EXISTS"
+  | "MEMBERSHIP_ALREADY_REVOKED"
+  | "MEMBERSHIP_NOT_FOUND"
+  | "EMAIL_VERIFICATION_REQUIRED"
+  | "AUTH_TOKEN_INVALID"
+  | "RECOVERY_CODE_INVALID";
 
 export class StoreError extends Error {
   readonly code: StoreErrorCode;
@@ -1019,7 +1028,7 @@ export function asExecutionStore(store: SpaceCoordStore): ExecutionStore | null 
 export interface AccountProvisionInput {
   /** Supabase Auth user id (auth.users.id) of the newly created account. */
   auth_user_id: string;
-  /** Login email; stored for the provisioning response only, not in principals. */
+  /** Login email; stored on the principal (principals.email, unique, unverified until verified). */
   email: string;
   /** 1..160 chars, shown as the principal display name. */
   display_name: string;
@@ -1046,6 +1055,138 @@ export function asAccountProvisioningStore(store: SpaceCoordStore): AccountProvi
   const candidate = store as Partial<AccountProvisioningStore>;
   if (typeof candidate.provisionAccount === "function") {
     return store as AccountProvisioningStore;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Membership management (per-Space authorization surface)
+// ---------------------------------------------------------------------------
+
+export type MembershipRole = "owner" | "space_lead" | "contributor" | "reviewer" | "observer";
+
+export interface MembershipRecord {
+  id: string;
+  organization_id: string;
+  goal_id: string;
+  /** null = the whole Goal Space; otherwise only this Source Space. */
+  source_space_id: string | null;
+  principal_id: string;
+  /** The member's email (principals.email), when recorded. */
+  email: string | null;
+  display_name: string;
+  role: MembershipRole;
+  status: "active" | "revoked";
+  granted_by_principal_id: string;
+  created_at: string;
+  revoked_at: string | null;
+}
+
+export interface MembershipGrantInput {
+  /** Email of an ACTIVE HUMAN principal in the same organization. */
+  email: string;
+  role: MembershipRole;
+  /** null/absent = the whole Goal Space; a Source Space id = that Source Space only. */
+  source_space_id?: string | null;
+}
+
+export interface MembershipStore extends SpaceCoordStore {
+  /**
+   * Grants an active membership in a Goal Space (goal-wide or scoped to one Source Space) to
+   * an existing principal of the same organization. The caller must hold a grant covering the
+   * target scope with `member.grant`, and may only grant roles whose capabilities are a
+   * subset of the caller's capabilities at that scope (no privilege escalation).
+   */
+  grantMembership(
+    goalId: string,
+    input: MembershipGrantInput,
+    ctx: CommandContext,
+  ): Promise<CommandResult<MembershipRecord>>;
+  /** Revokes a membership (status → revoked). Same scope and role rules as granting. */
+  revokeMembership(membershipId: string, ctx: CommandContext): Promise<CommandResult<MembershipRecord>>;
+  /** Lists memberships of a Goal Space, optionally tenant-scoped. */
+  listMemberships(goalId: string, organizationId?: string): Promise<MembershipRecord[]>;
+}
+
+export function asMembershipStore(store: SpaceCoordStore): MembershipStore | null {
+  const candidate = store as Partial<MembershipStore>;
+  if (
+    typeof candidate.grantMembership === "function" &&
+    typeof candidate.revokeMembership === "function" &&
+    typeof candidate.listMemberships === "function"
+  ) {
+    return store as MembershipStore;
+  }
+  return null;
+}
+
+// ---------------------------------------------------------------------------
+// Account security: email verification, password reset, recovery codes
+// ---------------------------------------------------------------------------
+
+export type AuthTokenPurpose = "password_reset" | "email_verification";
+
+export interface AccountIdentityRecord {
+  principal_id: string;
+  organization_id: string;
+  auth_user_id: string | null;
+  email: string | null;
+  display_name: string;
+  email_verified_at: string | null;
+}
+
+export interface AuthTokenCreateInput {
+  principal_id: string;
+  organization_id: string;
+  purpose: AuthTokenPurpose;
+  /** sha256 hex digest of the raw token (the raw value only exists in the emailed link). */
+  token_hash: string;
+  /** ISO timestamp. */
+  expires_at: string;
+}
+
+export interface AccountSecurityStore extends SpaceCoordStore {
+  /** Global lookup by email (email is unique across principals): the forgot-password entry. */
+  findAccountByEmail(email: string): Promise<AccountIdentityRecord | null>;
+  getAccountIdentity(principalId: string, organizationId: string): Promise<AccountIdentityRecord | null>;
+  createAuthToken(input: AuthTokenCreateInput): Promise<void>;
+  /**
+   * Atomically consumes a token: unconsumed, unexpired, matching purpose. Returns the owning
+   * principal, or null when the token is unknown, used or expired.
+   */
+  consumeAuthToken(
+    purpose: AuthTokenPurpose,
+    token_hash: string,
+  ): Promise<{ principal_id: string; organization_id: string } | null>;
+  /** Sets principals.email_verified_at when unset. True when this call transitioned it. */
+  markEmailVerified(principalId: string, organizationId: string): Promise<boolean>;
+  /** How many Goal Spaces this principal owns in the organization (verification gate). */
+  countOwnedGoals(principalId: string, organizationId: string): Promise<number>;
+  /** Inserts one-time recovery codes (sha256 hashes) for a principal. */
+  replaceRecoveryCodes(
+    principalId: string,
+    organizationId: string,
+    code_hashes: readonly string[],
+  ): Promise<void>;
+  /**
+   * Consumes a recovery code for the account with this email: returns the principal when the
+   * hash matches an unconsumed code, otherwise null.
+   */
+  consumeRecoveryCode(
+    email: string,
+    code_hash: string,
+  ): Promise<{ principal_id: string; organization_id: string } | null>;
+}
+
+export function asAccountSecurityStore(store: SpaceCoordStore): AccountSecurityStore | null {
+  const candidate = store as Partial<AccountSecurityStore>;
+  if (
+    typeof candidate.findAccountByEmail === "function" &&
+    typeof candidate.consumeAuthToken === "function" &&
+    typeof candidate.markEmailVerified === "function" &&
+    typeof candidate.consumeRecoveryCode === "function"
+  ) {
+    return store as AccountSecurityStore;
   }
   return null;
 }

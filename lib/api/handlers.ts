@@ -18,7 +18,8 @@ import { getSessionPrincipal, principalHasCapability, type SessionPrincipal } fr
 import { getConfig } from "../config";
 import { getStore } from "../store";
 import { StoreError } from "../store/types";
-import type { CommandContext, CommandResult } from "../store/types";
+import { asMembershipStore } from "../store/types";
+import type { CommandContext, CommandResult, MembershipGrantInput, MembershipRecord } from "../store/types";
 import {
   artifactSubmitSchema,
   coordinationAcknowledgeSchema,
@@ -30,6 +31,8 @@ import {
   eventsQuerySchema,
   goalCreateSchema,
   mandateCreateSchema,
+  membershipGrantSchema,
+  membershipRevokeSchema,
   sourceSpaceCreateSchema,
   taskCreateSchema,
   taskTransitionSchema,
@@ -674,4 +677,78 @@ export async function getDecisionDossierHandler(
     const mapped = toErrorHttpResult(error, requestId);
     return jsonResponse(mapped.body, mapped.status, requestId);
   }
+}
+
+// ---------------------------------------------------------------------------
+// Membership management: POST /goals/{goalId}/memberships,
+// POST /memberships/{membershipId}/revoke, GET /goals/{goalId}/memberships
+// ---------------------------------------------------------------------------
+
+function membershipStoreOr501() {
+  const membershipStore = asMembershipStore(getStore());
+  if (membershipStore === null) {
+    throw new StoreError(
+      "BACKEND_NOT_CONFIGURED",
+      "The configured store backend does not implement membership management (MembershipStore); this route needs the Postgres live store.",
+      501,
+      { store_kind: getStore().kind },
+    );
+  }
+  return membershipStore;
+}
+
+/** POST /api/v1/goals/{goalId}/memberships — grant a goal-wide or Source-Space-scoped role. */
+export async function grantMembershipHandler(request: Request, goalId: string): Promise<Response> {
+  const param = parseGoalIdParam(goalId);
+  if (!param.ok) {
+    return errorResponse(param.status, param.code, param.message, getRequestId(request));
+  }
+  return handleCommand(request, {
+    operation: "member.grant",
+    capability: "member.grant",
+    schema: membershipGrantSchema,
+    execute: (input, ctx) => {
+      const membershipStore = membershipStoreOr501();
+      const grant: MembershipGrantInput = {
+        email: input.email,
+        role: input.role,
+        source_space_id: input.source_space_id ?? null,
+      };
+      return membershipStore.grantMembership(param.value, grant, ctx) as Promise<CommandResult<unknown>>;
+    },
+  });
+}
+
+/** POST /api/v1/memberships/{membershipId}/revoke — revoke a membership (scope-checked). */
+export async function revokeMembershipHandler(request: Request, membershipId: string): Promise<Response> {
+  const param = parseUuidParam("membershipId", membershipId);
+  if (!param.ok) {
+    return errorResponse(param.status, param.code, param.message, getRequestId(request));
+  }
+  return handleCommand(request, {
+    operation: "member.revoke",
+    capability: "member.revoke",
+    schema: membershipRevokeSchema,
+    execute: (_input, ctx) => {
+      const membershipStore = membershipStoreOr501();
+      return membershipStore.revokeMembership(param.value, ctx) as Promise<CommandResult<unknown>>;
+    },
+  });
+}
+
+/** GET /api/v1/goals/{goalId}/memberships — the Goal Space roster (tenant-scoped read). */
+export async function listMembershipsHandler(request: Request, goalId: string): Promise<Response> {
+  return handleQuery(request, {
+    capability: "goal.read",
+    notFoundCode: "GOAL_NOT_FOUND",
+    parse: () => parseGoalIdParam(goalId),
+    execute: async (id: string, principal) => {
+      const membershipStore = membershipStoreOr501();
+      const memberships: MembershipRecord[] = await membershipStore.listMemberships(
+        id,
+        principal?.organizationId,
+      );
+      return { memberships };
+    },
+  });
 }

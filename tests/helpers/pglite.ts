@@ -74,6 +74,8 @@ const MIGRATION_TABLES = [
   "domain_events",
   "event_outbox",
   "idempotency_keys",
+  "auth_tokens",
+  "recovery_codes",
 ] as const;
 
 const TRUNCATE_SQL = `truncate table ${MIGRATION_TABLES.join(", ")} restart identity cascade`;
@@ -153,9 +155,11 @@ export async function seedBasePrincipals(db: DbClient): Promise<void> {
     "insert into organizations (id, name, slug) values ($1, $2, $3)",
     [TEST_ORG_ID, "Demo Org", "demo-org"],
   );
+  // The fixture owner is a verified human (email_verified_at set): tests that create more
+  // than one Goal Space with the same owner exercise the email-verification gate separately.
   await db.query(
-    `insert into principals (id, organization_id, principal_type, display_name, auth_user_id)
-     values ($1, $2, 'human', 'Demo Owner', $3)`,
+    `insert into principals (id, organization_id, principal_type, display_name, auth_user_id, email, email_verified_at)
+     values ($1, $2, 'human', 'Demo Owner', $3, 'demo-owner@example.test', now())`,
     [TEST_OWNER_ID, TEST_ORG_ID, TEST_AUTH_USER_ID],
   );
   await db.query(

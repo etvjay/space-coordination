@@ -33,10 +33,19 @@ import { getConfig } from "../config";
 import { getStore } from "../store";
 import {
   asAccountProvisioningStore,
+  asAccountSecurityStore,
   StoreError,
   type AccountProvisioningStore,
   type SpaceCoordStore,
 } from "../store/types";
+import { emailDeliveryConfigured, type EmailSender } from "../email";
+import {
+  generateAuthToken,
+  generateRecoveryCodes,
+  hashSecret,
+  issueVerificationLink,
+  normalizeRecoveryCode,
+} from "./account-handlers";
 import {
   ERROR_CODES,
   errorResponse,
@@ -216,6 +225,7 @@ function withinRateLimit(ip: string, now: number): boolean {
 
 export interface SignupHandlerDeps {
   store?: SpaceCoordStore;
+  sendEmail?: EmailSender;
   createAuthUser?: CreateAuthUser;
   deleteAuthUser?: (authUserId: string, env: Record<string, string | undefined>) => Promise<void>;
   env?: Record<string, string | undefined>;
@@ -329,6 +339,42 @@ export async function signupHandler(
       email: parsed.data.email,
       display_name: parsed.data.display_name,
     });
+
+    // Account security bootstrap (best effort: a failure here never undoes a provisioned
+    // account, it only means the caller must re-issue codes from the console).
+    let recoveryCodes: string[] | null = null;
+    let verificationEmail: "sent" | "failed" | "unconfigured" = "unconfigured";
+    const securityStore = asAccountSecurityStore(store);
+    if (securityStore !== null) {
+      try {
+        recoveryCodes = generateRecoveryCodes();
+        await securityStore.replaceRecoveryCodes(
+          provisioned.principal_id,
+          provisioned.organization_id,
+          recoveryCodes.map((code) => hashSecret(normalizeRecoveryCode(code))),
+        );
+        const issued = await issueVerificationLink({
+          accountStore: securityStore,
+          identity: {
+            principal_id: provisioned.principal_id,
+            organization_id: provisioned.organization_id,
+            auth_user_id: auth.user_id,
+            email: parsed.data.email.trim().toLowerCase(),
+            display_name: parsed.data.display_name,
+            email_verified_at: null,
+          },
+          origin: (env["APP_BASE_URL"] ?? "").trim().replace(/\/+$/, "") || new URL(request.url).origin,
+          env,
+          sendEmail: deps.sendEmail,
+          now: deps.now,
+          requestId,
+        });
+        verificationEmail = issued.sent ? "sent" : emailDeliveryConfigured(env) ? "failed" : "unconfigured";
+      } catch (error) {
+        const message = error instanceof Error ? error.message : "unknown error";
+        console.error(`[api] signup security bootstrap failed request_id=${requestId}: ${message}`);
+      }
+    }
     return jsonResponse(
       {
         data: {
@@ -337,6 +383,10 @@ export async function signupHandler(
           workspace_name: `${parsed.data.display_name}'s workspace`,
           email: parsed.data.email,
           created: provisioned.created,
+          recovery_codes: recoveryCodes,
+          recovery_note:
+            "One-time recovery codes for password reset: store them offline now, they are not shown again. Each code works once.",
+          verification_email: verificationEmail,
           next: "Sign in with the same email and password to start authoring.",
         },
         request_id: requestId,

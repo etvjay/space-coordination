@@ -183,10 +183,15 @@ export const signup = {
     session.kind = "signup";
     writeAuthFile(ctx.config.authFile, session);
 
+    const recoveryCodes = Array.isArray(data.recovery_codes) ? data.recovery_codes : [];
     ctx.human([
       `account created for ${email}`,
       `workspace: ${data.workspace_name ?? "your personal workspace"} (created=${String(data.created)})`,
       data.principal_id ? `principal ${short(data.principal_id)} · organization ${short(data.organization_id)}` : null,
+      recoveryCodes.length > 0
+        ? `recovery codes (shown once — store them offline): ${recoveryCodes.join(" ")}`
+        : null,
+      `verification email: ${data.verification_email ?? "unconfigured"}`,
       `logged in — session saved to ${ctx.config.authFile} (chmod 600)`,
       `expires: ${describeExpiry(sessionExpiresAt(session))}`,
     ].filter(Boolean));
@@ -196,6 +201,8 @@ export const signup = {
       principal_id: data.principal_id ?? null,
       organization_id: data.organization_id ?? null,
       workspace_name: data.workspace_name ?? null,
+      recovery_codes: recoveryCodes,
+      verification_email: data.verification_email ?? "unconfigured",
       expires_at: sessionExpiresAt(session),
       auth_file: ctx.config.authFile,
     });
@@ -285,5 +292,117 @@ export const logout = {
         : `no session found (nothing to remove at ${ctx.config.authFile})`,
     ]);
     ctx.emit({ logged_out: true, existed });
+  },
+};
+
+
+const HELP_FORGOT = `spacecoord auth forgot-password — request a password reset link
+
+Usage:
+  spacecoord auth forgot-password --email <email>
+
+Calls POST /api/v1/auth/password/forgot. The API answers 202 for every well-formed address
+(it never confirms whether an account exists); email_delivery_configured says whether this
+deployment can actually send mail. Without a mail provider, reset with a one-time recovery
+code instead: spacecoord auth reset-password --email X --code XXXXX-XXXXX --password Y.
+
+Global flags: --url --json --timeout --config --env-file --quiet`;
+
+export const forgotPassword = {
+  flags: { email: { value: true } },
+  help: HELP_FORGOT,
+  async run(ctx, { flags }) {
+    const email = requiredString(flags, "email", "the address of your account");
+    const result = await ctx.client.request({
+      method: "POST",
+      path: "/api/v1/auth/password/forgot",
+      body: { email },
+      auth: false,
+    });
+    const data = (result.body && result.body.data) || {};
+    ctx.human([
+      `reset requested for ${email} — if the account exists, a single-use link is on its way`,
+      data.email_delivery_configured
+        ? "email delivery: configured"
+        : "email delivery: NOT configured on this deployment — use a recovery code instead " +
+          "(spacecoord auth reset-password --email X --code XXXXX-XXXXX --password Y)",
+    ]);
+    ctx.emit({
+      accepted: data.accepted === true,
+      email_delivery_configured: data.email_delivery_configured === true,
+    });
+  },
+};
+
+const HELP_RESET = `spacecoord auth reset-password — set a new password
+
+Usage:
+  spacecoord auth reset-password --token <reset-token> --password <new-password>
+  spacecoord auth reset-password --email <email> --code <recovery-code> --password <new-password>
+
+Calls POST /api/v1/auth/password/reset with either the emailed single-use token or one of the
+one-time recovery codes shown at signup (XXXXX-XXXXX). Both work once. Nothing is stored in
+the auth file; sign in afterwards with "spacecoord auth login".
+
+Errors: 400 AUTH_TOKEN_INVALID / RECOVERY_CODE_INVALID (used, expired or wrong), 422 validation.
+Global flags: --url --json --timeout --config --env-file --quiet`;
+
+export const resetPassword = {
+  flags: { token: { value: true }, email: { value: true }, code: { value: true }, password: { value: true } },
+  help: HELP_RESET,
+  async run(ctx, { flags }) {
+    const password = requiredString(flags, "password", "at least 8 characters");
+    if (password.length < 8) throw new UsageError("password must be at least 8 characters");
+    const body = { password };
+    if (typeof flags.token === "string" && flags.token.trim() !== "") {
+      body.token = flags.token.trim();
+    } else {
+      body.email = requiredString(flags, "email", "with --code, or pass --token");
+      body.recovery_code = requiredString(flags, "code", "a one-time recovery code (XXXXX-XXXXX)");
+    }
+    const result = await ctx.client.request({
+      method: "POST",
+      path: "/api/v1/auth/password/reset",
+      body,
+      auth: false,
+    });
+    const data = (result.body && result.body.data) || {};
+    ctx.human([
+      "password updated",
+      `method: ${data.method ?? (body.token ? "token" : "recovery_code")} — that secret cannot be used again`,
+      "next: spacecoord auth login --email <email> --password <new-password>",
+    ]);
+    ctx.emit({ reset: data.reset === true, method: data.method ?? null });
+  },
+};
+
+const HELP_VERIFY = `spacecoord auth verify-email — confirm an email address
+
+Usage:
+  spacecoord auth verify-email --token <token-from-the-link>
+
+Calls POST /api/v1/auth/email/verify. Verification unlocks more than one Goal Space; a new
+account can create one Goal Space before verifying. Tokens are single-use and expire after
+30 minutes. Errors: 400 AUTH_TOKEN_INVALID.
+
+Global flags: --url --json --timeout --config --env-file --quiet`;
+
+export const verifyEmail = {
+  flags: { token: { value: true } },
+  help: HELP_VERIFY,
+  async run(ctx, { flags }) {
+    const token = requiredString(flags, "token", "from the verification link");
+    const result = await ctx.client.request({
+      method: "POST",
+      path: "/api/v1/auth/email/verify",
+      body: { token },
+      auth: false,
+    });
+    const data = (result.body && result.body.data) || {};
+    ctx.human([
+      data.already_verified ? "email was already verified" : "email verified",
+      "you can now create more than one Goal Space",
+    ]);
+    ctx.emit({ verified: data.verified === true, already_verified: data.already_verified === true });
   },
 };

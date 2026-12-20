@@ -168,7 +168,12 @@ export default function SignInPage() {
             required
           />
 
-          <label htmlFor="signin-password">Password</label>
+          <div className="label-row">
+            <label htmlFor="signin-password">Password</label>
+            <Link href="/forgot-password" className="small link-quiet" data-testid="forgot-link">
+              Forgot password?
+            </Link>
+          </div>
           <input
             id="signin-password"
             name="password"

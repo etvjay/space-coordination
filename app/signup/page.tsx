@@ -32,6 +32,14 @@ export default function SignUpPage() {
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
+  // Set when the API returned one-time recovery codes: shown once before continuing.
+  const [created, setCreated] = useState<{
+    email: string;
+    password: string;
+    codes: string[];
+    verificationEmail: string;
+  } | null>(null);
+  const [copied, setCopied] = useState(false);
 
   const mode = authMode();
   const signedIn = session !== null && !expired;
@@ -102,6 +110,21 @@ export default function SignUpPage() {
         return;
       }
 
+      const data = (payload as { data?: { recovery_codes?: unknown; verification_email?: unknown } })?.data;
+      const codes = Array.isArray(data?.recovery_codes)
+        ? data.recovery_codes.filter((code): code is string => typeof code === "string")
+        : [];
+      if (codes.length > 0) {
+        // Recovery codes are shown exactly once: hold the user here before signing in.
+        setCreated({
+          email: trimmedEmail,
+          password,
+          codes,
+          verificationEmail: typeof data?.verification_email === "string" ? data.verification_email : "unconfigured",
+        });
+        return;
+      }
+
       // Account created (or already provisioned): exchange for a session immediately.
       const result = await signInWithPassword(trimmedEmail, password);
       if (!result.ok) {
@@ -119,6 +142,35 @@ export default function SignUpPage() {
       );
     } finally {
       setSubmitting(false);
+    }
+  }
+
+  async function continueToWorkspace() {
+    if (created === null) return;
+    setSubmitting(true);
+    setError(null);
+    try {
+      const result = await signInWithPassword(created.email, created.password);
+      setCreated(null);
+      setPassword("");
+      if (!result.ok) {
+        setNotice("Account created. Sign in on the sign-in page to start authoring.");
+        setError(result.message);
+        return;
+      }
+      router.push("/goals/new");
+    } finally {
+      setSubmitting(false);
+    }
+  }
+
+  async function copyCodes() {
+    if (created === null) return;
+    try {
+      await navigator.clipboard.writeText(created.codes.join("\n"));
+      setCopied(true);
+    } catch {
+      setCopied(false);
     }
   }
 
@@ -140,6 +192,45 @@ export default function SignUpPage() {
         <div className="card form-card" aria-busy="true">
           <div className="skeleton sk-line" />
           <p className="loading-note">checking session…</p>
+        </div>
+      ) : created !== null ? (
+        <div className="panel" data-testid="recovery-codes-panel">
+          <div className="panel-head">
+            <div>
+              <h2>Save your recovery codes</h2>
+              <span className="ph-sub">shown once · each code resets the password once</span>
+            </div>
+          </div>
+          <div className="panel-body">
+            <p>
+              Account created for <span className="mono">{created.email}</span>. These eight
+              one-time codes are the way back in if you forget your password (no email needed).
+              They are not shown again.
+            </p>
+            <ul className="recovery-codes" data-testid="recovery-codes">
+              {created.codes.map((code) => (
+                <li key={code}>{code}</li>
+              ))}
+            </ul>
+            <p className="small muted">
+              {created.verificationEmail === "sent"
+                ? "A verification email is on its way. Verifying unlocks more than one Goal Space."
+                : created.verificationEmail === "failed"
+                  ? "The verification email could not be sent right now; resend it from the console banner later."
+                  : "Email delivery is not configured on this deployment, so no verification email was sent. You can create one Goal Space now; resend verification from the console once mail is configured."}
+            </p>
+            <div className="btn-row signin-actions">
+              <button type="button" className="btn quiet" onClick={copyCodes}>
+                {copied ? "Copied" : "Copy codes"}
+              </button>
+              <button type="button" className="btn primary" onClick={continueToWorkspace} disabled={submitting}>
+                {submitting ? "Signing in…" : "I saved them — continue"}
+              </button>
+            </div>
+          </div>
+          <div className="panel-note">
+            sign in later with this email and password; use a code on /reset-password if you forget it
+          </div>
         </div>
       ) : signedIn && session ? (
         <div className="panel" data-testid="signed-in-panel">
