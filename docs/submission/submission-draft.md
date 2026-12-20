@@ -50,9 +50,12 @@ Limits are 120 characters per field; counts below are exact.
 
 - **Project name:** `SpaceCoord`
 - **The problem (118/120, paste as-is):**
-  `Vendor reviews mix humans and AI agents. Owners can't prove who owned what, which handoffs closed, or quotes are real.`
+  `Vendor reviews mix humans and AI agents. Owners can't prove who owned what, which handoffs resolved, or quote sources.`
+  (Uses the schema's request state `resolved`; does not claim quotes are "real", because a valid anchor proves
+  occurrence on the cited page, not that the source is true, per docs/product-definitions.md §5.)
 - **The solution (117/120, paste as-is):**
   `SpaceCoord: scoped mandates, verbatim quote checks on cited pages, human-only acceptance, accepted-work-only dossier.`
+  (Dossier basis is accepted versions only and it also lists unresolved items and evidence warnings explicitly.)
 - **Promo consent:** the page states that sharing a take lets HackerSquad and Fireworks use that take and the
   project details for promotional purposes. The participant waiver describes the same permission as separate
   from judging ("They need separate permission to feature your demo, image, voice, likeness or testimonial").
