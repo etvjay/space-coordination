@@ -448,6 +448,12 @@ export function GoalConsole({
           onIssued={(id) => setIssuedMandates((current) => (current.includes(id) ? current : [...current, id]))}
           onChanged={refresh}
         />
+        <ReviewAcceptancePanel
+          goalId={goalId}
+          session={session}
+          projection={projection}
+          onChanged={refresh}
+        />
       </div>
     </div>
   );
@@ -986,6 +992,7 @@ function TaskTransitionsPanel({
   onChanged: () => Promise<void>;
 }) {
   const [pendingTaskId, setPendingTaskId] = useState<string | null>(null);
+  const [runningTaskId, setRunningTaskId] = useState<string | null>(null);
   const [errors, setErrors] = useState<Record<string, CommandFailure>>({});
   const [notes, setNotes] = useState<Record<string, string>>({});
 
@@ -1001,6 +1008,79 @@ function TaskTransitionsPanel({
         dependency.dependencyKind === "required" &&
         dependency.state === "pending",
     ).length;
+
+  function clearTaskFeedback(taskId: string): void {
+    setErrors((current) => {
+      const next = { ...current };
+      delete next[taskId];
+      return next;
+    });
+    setNotes((current) => {
+      const next = { ...current };
+      delete next[taskId];
+      return next;
+    });
+  }
+
+  async function runAgent(task: ConsoleTask): Promise<void> {
+    if (task.spaceId === null) return;
+    setRunningTaskId(task.id);
+    clearTaskFeedback(task.id);
+    try {
+      const result = await postCommand(
+        `/api/v1/goals/${goalId}/source-spaces/${task.spaceId}/tasks/${task.id}/executions`,
+        {},
+        session,
+      );
+      if (!result.ok) {
+        setErrors((current) => ({ ...current, [task.id]: result }));
+        return;
+      }
+      const data = result.data;
+      const execution =
+        data !== null && typeof data.execution === "object" && data.execution !== null
+          ? (data.execution as Record<string, unknown>)
+          : null;
+      const version =
+        data !== null &&
+        typeof data.artifact_version === "object" &&
+        data.artifact_version !== null
+          ? (data.artifact_version as Record<string, unknown>)
+          : null;
+      const status = typeof execution?.status === "string" ? execution.status : "unknown";
+      if (status !== "completed" || version === null) {
+        const reason =
+          data !== null && typeof data.error === "string"
+            ? data.error
+            : "the execution finished without a draft artifact version";
+        setErrors((current) => ({
+          ...current,
+          [task.id]: {
+            ok: false,
+            status: 0,
+            code: "EXECUTION_FAILED",
+            message: `The agent run did not produce a draft version: ${reason}.`,
+          },
+        }));
+        await onChanged();
+        return;
+      }
+      const model =
+        typeof execution?.model === "string" && execution.model !== ""
+          ? execution.model
+          : typeof execution?.requested_model === "string"
+            ? execution.requested_model
+            : "auto";
+      const versionId = typeof version.id === "string" ? version.id : "";
+      setNotes((current) => ({
+        ...current,
+        [task.id]: `Agent ran on ${model} — draft version ${versionId.slice(0, 8)}… is waiting in Review & acceptance below.`,
+      }));
+      await onChanged();
+    } finally {
+      setRunningTaskId(null);
+    }
+  }
 
   async function transition(task: ConsoleTask, status: string): Promise<void> {
     setPendingTaskId(task.id);
@@ -1061,7 +1141,12 @@ function TaskTransitionsPanel({
             {tasks.map((task) => {
               const next = NEXT_TRANSITIONS[task.status] ?? [];
               const pending = pendingRequiredFor(task.id);
-              const busy = pendingTaskId === task.id;
+              const running = runningTaskId === task.id;
+              const busy = pendingTaskId === task.id || running;
+              const canRunAgent =
+                task.mandateId !== null &&
+                task.spaceId !== null &&
+                (task.status === "ready" || task.status === "in_progress");
               const failure = errors[task.id];
               const note = notes[task.id];
               return (
@@ -1087,6 +1172,19 @@ function TaskTransitionsPanel({
                     </span>
                   </div>
                   <div className="ct-actions">
+                    {canRunAgent ? (
+                      <button
+                        type="button"
+                        className="btn quiet small"
+                        disabled={busy}
+                        onClick={() => {
+                          void runAgent(task);
+                        }}
+                        aria-label={`Run the agent on task ${task.title}`}
+                      >
+                        {running ? "Running…" : "Run agent"}
+                      </button>
+                    ) : null}
                     {next.length === 0 ? (
                       <span className="small muted">terminal — no further transitions</span>
                     ) : (
@@ -1147,8 +1245,47 @@ function IssueMandatePanel({
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<CommandFailure | null>(null);
   const [issued, setIssued] = useState<string | null>(null);
+  const [agentName, setAgentName] = useState("");
+  const [creatingAgent, setCreatingAgent] = useState(false);
+  const [agentError, setAgentError] = useState<CommandFailure | null>(null);
+  const [createdAgent, setCreatedAgent] = useState<{ id: string; display_name: string } | null>(
+    null,
+  );
 
   const selectedSpace = spaces.some((space) => space.id === spaceId) ? spaceId : spaces[0]?.id ?? "";
+
+  async function onCreateAgent() {
+    const name = agentName.trim();
+    if (name === "") return;
+    setAgentError(null);
+    setCreatingAgent(true);
+    try {
+      const result = await postCommand(
+        `/api/v1/goals/${goalId}/agents`,
+        { display_name: name },
+        session,
+      );
+      if (!result.ok) {
+        setAgentError(result);
+        return;
+      }
+      const id = result.data && typeof result.data.id === "string" ? result.data.id : "";
+      if (id === "") {
+        setAgentError({
+          ok: false,
+          status: 0,
+          code: "AGENT_ID_MISSING",
+          message: "The API answered 201 but returned no agent id.",
+        });
+        return;
+      }
+      setCreatedAgent({ id, display_name: name });
+      setSubjectId(id);
+      setAgentName("");
+    } finally {
+      setCreatingAgent(false);
+    }
+  }
 
   async function onSubmit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
@@ -1205,6 +1342,35 @@ function IssueMandatePanel({
         </div>
       </div>
       <div className="panel-body">
+        <div className="agent-create">
+          <label htmlFor="console-agent-name">Step 1 — create an agent principal</label>
+          <div className="agent-create-row">
+            <input
+              id="console-agent-name"
+              name="agent_display_name"
+              value={agentName}
+              onChange={(event) => setAgentName(event.target.value)}
+              placeholder="Vendor review analyst"
+              maxLength={120}
+            />
+            <button
+              type="button"
+              className="btn-secondary"
+              onClick={onCreateAgent}
+              disabled={creatingAgent || agentName.trim() === ""}
+            >
+              {creatingAgent ? "Creating…" : "Create agent"}
+            </button>
+          </div>
+          {agentError ? <CommandError error={agentError} /> : null}
+          {createdAgent ? (
+            <OkNote>
+              Agent {createdAgent.display_name} created as{" "}
+              <IdChip id={createdAgent.id} label="agent principal id" /> and filled into the subject
+              field below.
+            </OkNote>
+          ) : null}
+        </div>
         <form onSubmit={onSubmit}>
           <div className="console-two">
             <div>
@@ -1238,9 +1404,10 @@ function IssueMandatePanel({
             </div>
           </div>
           <p className="small muted">
-            Mandates are issued to agent principals only. This scaffold has no principal list
-            endpoint, so the subject id is typed in; an unknown or non-agent principal is refused
-            by the API with its own code (PRINCIPAL_NOT_FOUND / VALIDATION_FAILED).
+            Mandates are issued to agent principals only. Create one above (POST
+            /api/v1/goals/&#123;goalId&#125;/agents) and its id is filled in for you; a human
+            principal or an unknown id is refused by the API (VALIDATION_FAILED /
+            PRINCIPAL_NOT_FOUND).
           </p>
 
           <div className="console-two">
@@ -1280,6 +1447,283 @@ function IssueMandatePanel({
             </button>
           </div>
         </form>
+      </div>
+    </section>
+  );
+}
+
+
+/* ------------------------------------------------------------------------- *
+ * Review & acceptance — the human gate in the browser
+ * ------------------------------------------------------------------------- */
+
+interface ReviewVersion {
+  versionId: string;
+  taskTitle: string;
+  model: string;
+  verification: "passed" | "failed" | null;
+}
+
+function readReviewVersions(projection: SpaceViewProjection): ReviewVersion[] {
+  const seen = new Set<string>();
+  const list: ReviewVersion[] = [];
+  for (const execution of projection.agent_activity.executions) {
+    const versionId = execution.artifact_version_id;
+    if (versionId === null || seen.has(versionId)) continue;
+    seen.add(versionId);
+    list.push({
+      versionId,
+      taskTitle: execution.task_title,
+      model: execution.model ?? execution.requested_model,
+      verification: execution.verification_result,
+    });
+  }
+  return list;
+}
+
+function ReviewAcceptancePanel({
+  goalId,
+  session,
+  projection,
+  onChanged,
+}: {
+  goalId: string;
+  session: StoredSession;
+  projection: SpaceViewProjection;
+  onChanged: () => Promise<void>;
+}) {
+  const versions = useMemo(() => readReviewVersions(projection), [projection]);
+  const [busyKey, setBusyKey] = useState<string | null>(null);
+  const [errors, setErrors] = useState<Record<string, CommandFailure>>({});
+  const [notes, setNotes] = useState<Record<string, string>>({});
+  const [decisions, setDecisions] = useState<
+    Record<string, "accepted" | "revision_requested" | "rejected">
+  >({});
+  const [reasons, setReasons] = useState<Record<string, string>>({});
+  const [dossierBusy, setDossierBusy] = useState(false);
+  const [dossierError, setDossierError] = useState<CommandFailure | null>(null);
+  const [dossierNote, setDossierNote] = useState<string | null>(null);
+
+  async function act(
+    key: string,
+    action: () => Promise<{ ok: true; data: Record<string, unknown> | null } | CommandFailure>,
+    describe: (data: Record<string, unknown> | null) => string,
+  ): Promise<void> {
+    setBusyKey(key);
+    setErrors((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    setNotes((current) => {
+      const next = { ...current };
+      delete next[key];
+      return next;
+    });
+    try {
+      const result = await action();
+      if (!result.ok) {
+        setErrors((current) => ({ ...current, [key]: result }));
+        return;
+      }
+      setNotes((current) => ({ ...current, [key]: describe(result.data) }));
+      await onChanged();
+    } finally {
+      setBusyKey(null);
+    }
+  }
+
+  function submitVersion(version: ReviewVersion): void {
+    void act(
+      `submit:${version.versionId}`,
+      () =>
+        postCommand(`/api/v1/artifact-versions/${version.versionId}/submit`, {}, session),
+      () => "Version submitted for review.",
+    );
+  }
+
+  function verifyVersion(version: ReviewVersion): void {
+    void act(
+      `verify:${version.versionId}`,
+      () =>
+        postCommand(`/api/v1/artifact-versions/${version.versionId}/verification-runs`, {}, session),
+      (data) => {
+        const result = data !== null && typeof data.result === "string" ? data.result : "recorded";
+        return `Verification ${result}.`;
+      },
+    );
+  }
+
+  function decideVersion(version: ReviewVersion): void {
+    const decision = decisions[version.versionId] ?? "accepted";
+    const reason = (reasons[version.versionId] ?? "").trim();
+    if (reason === "") return;
+    void act(
+      `decide:${version.versionId}`,
+      () =>
+        postCommand(
+          `/api/v1/artifact-versions/${version.versionId}/acceptance`,
+          { decision, reason },
+          session,
+        ),
+      () => `Decision recorded: ${decision}.`,
+    );
+  }
+
+  async function assembleDossier(): Promise<void> {
+    setDossierBusy(true);
+    setDossierError(null);
+    setDossierNote(null);
+    try {
+      const result = await postCommand(`/api/v1/goals/${goalId}/dossier`, {}, session);
+      if (!result.ok) {
+        setDossierError(result);
+        return;
+      }
+      setDossierNote("Decision dossier assembled from accepted versions only.");
+      await onChanged();
+    } finally {
+      setDossierBusy(false);
+    }
+  }
+
+  return (
+    <section className="panel console-panel console-span" aria-labelledby="console-review-title">
+      <div className="panel-head">
+        <div>
+          <h2 id="console-review-title">Review &amp; acceptance</h2>
+          <span className="ph-sub">
+            <code>POST /api/v1/artifact-versions/&#123;id&#125;/submit</code> →{" "}
+            <code>/verification-runs</code> → <code>/acceptance</code>
+          </span>
+        </div>
+        <div className="ph-right">
+          <span className="badge-mono">
+            {versions.length} draft version{versions.length === 1 ? "" : "s"}
+          </span>
+        </div>
+      </div>
+      <div className="panel-body">
+        {versions.length === 0 ? (
+          <div className="empty console-empty">
+            <InfoIcon size={18} className="e-icon" />
+            <h3>Nothing to review yet</h3>
+            <p>
+              Run the agent on a task that carries a mandate (Tasks &amp; transitions → Run agent).
+              Each run leaves a draft artifact version here; you submit it, run deterministic
+              verification, and record the acceptance decision. Agents can never accept their own
+              work.
+            </p>
+          </div>
+        ) : (
+          <ul className="console-tasks">
+            {versions.map((version) => {
+              const key = version.versionId;
+              const decision = decisions[key] ?? "accepted";
+              const reason = reasons[key] ?? "";
+              const failure = errors[key];
+              const note = notes[key];
+              return (
+                <li key={key} className="console-task" data-version-id={key}>
+                  <div className="ct-main">
+                    <span className="ct-title">{version.taskTitle}</span>
+                    <span className="ct-sub">
+                      <StatusChip
+                        tone={
+                          version.verification === "passed"
+                            ? "ok"
+                            : version.verification === "failed"
+                              ? "failed"
+                              : "neutral"
+                        }
+                      >
+                        {version.verification === null ? "not verified" : version.verification}
+                      </StatusChip>
+                      <span className="small muted">{version.model}</span>
+                      <IdChip id={key} label="version id" />
+                    </span>
+                  </div>
+                  <div className="ct-actions">
+                    <button
+                      type="button"
+                      className="btn quiet small"
+                      disabled={busyKey !== null}
+                      onClick={() => submitVersion(version)}
+                    >
+                      Submit version
+                    </button>
+                    <button
+                      type="button"
+                      className="btn quiet small"
+                      disabled={busyKey !== null}
+                      onClick={() => verifyVersion(version)}
+                    >
+                      Run verification
+                    </button>
+                  </div>
+                  <div className="review-decide">
+                    <select
+                      aria-label={`Decision for version ${key}`}
+                      value={decision}
+                      onChange={(event) =>
+                        setDecisions((current) => ({
+                          ...current,
+                          [key]: event.target.value as
+                            | "accepted"
+                            | "revision_requested"
+                            | "rejected",
+                        }))
+                      }
+                    >
+                      <option value="accepted">accepted</option>
+                      <option value="revision_requested">revision_requested</option>
+                      <option value="rejected">rejected</option>
+                    </select>
+                    <input
+                      aria-label={`Reason for version ${key}`}
+                      placeholder="Reason (required, recorded on the decision)"
+                      value={reason}
+                      onChange={(event) =>
+                        setReasons((current) => ({ ...current, [key]: event.target.value }))
+                      }
+                    />
+                    <button
+                      type="button"
+                      className="btn quiet small"
+                      disabled={busyKey !== null || reason.trim() === ""}
+                      onClick={() => decideVersion(version)}
+                    >
+                      Record decision
+                    </button>
+                  </div>
+                  {note !== undefined ? <OkNote>{note}</OkNote> : null}
+                  {failure !== undefined ? <CommandError error={failure} /> : null}
+                </li>
+              );
+            })}
+          </ul>
+        )}
+        <div className="review-dossier">
+          <button
+            type="button"
+            className="btn secondary small"
+            disabled={dossierBusy}
+            onClick={() => {
+              void assembleDossier();
+            }}
+          >
+            {dossierBusy ? "Assembling…" : "Assemble decision dossier"}
+          </button>
+          <span className="small muted">
+            accepted versions only · unresolved items are listed, never hidden
+          </span>
+        </div>
+        {dossierNote !== null ? <OkNote>{dossierNote}</OkNote> : null}
+        {dossierError !== null ? <CommandError error={dossierError} /> : null}
+      </div>
+      <div className="panel-note">
+        Agents may propose findings; only a human principal can record an acceptance decision (the
+        API answers 403 ACCEPTANCE_REVIEWER_NOT_HUMAN otherwise)
       </div>
     </section>
   );

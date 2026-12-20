@@ -12,6 +12,7 @@
  */
 
 import type {
+  AgentCreateInput,
   CoordinationDeclineInput,
   CoordinationRequestCreateInput,
   CoordinationRequestType,
@@ -61,6 +62,20 @@ export interface SourceSpaceRecord {
   created_by_principal_id: string;
   created_at: string;
   updated_at: string;
+  simulated: boolean;
+}
+
+/**
+ * An agent principal created through the API so a self-serve owner can issue mandates to it.
+ * Org-scoped row; the creation command is goal-scoped so the domain event has a Goal Space.
+ */
+export interface AgentPrincipalRecord {
+  id: string;
+  organization_id: string;
+  principal_type: "agent";
+  display_name: string;
+  status: "active";
+  created_at: string;
   simulated: boolean;
 }
 
@@ -400,6 +415,12 @@ export interface SpaceCoordStore {
     input: SourceSpaceCreateInput,
     ctx: CommandContext,
   ): Promise<CommandResult<SourceSpaceRecord>>;
+  /** Creates an agent principal in the caller's organization (emits agent_principal.created). */
+  createAgentPrincipal(
+    goalId: string,
+    input: AgentCreateInput,
+    ctx: CommandContext,
+  ): Promise<CommandResult<AgentPrincipalRecord>>;
   createCoordinationRequest(
     input: CoordinationRequestCreateInput,
     ctx: CommandContext,

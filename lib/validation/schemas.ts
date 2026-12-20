@@ -105,6 +105,13 @@ export const sourceSpaceCreateSchema = z
   })
   .strict();
 
+/** POST /api/v1/goals/{goalId}/agents — create an agent principal in the caller's organization. */
+export const agentCreateSchema = z
+  .object({
+    display_name: z.string().trim().min(1).max(120),
+  })
+  .strict();
+
 /** POST /api/v1/coordination-requests (openapi CoordinationRequestCreate). */
 export const coordinationRequestCreateSchema = z
   .object({
@@ -217,6 +224,7 @@ export const spaceViewSchema = z
 export type GoalCreateInput = z.infer<typeof goalCreateSchema>;
 export type CriterionInput = z.infer<typeof criterionSchema>;
 export type SourceSpaceCreateInput = z.infer<typeof sourceSpaceCreateSchema>;
+export type AgentCreateInput = z.infer<typeof agentCreateSchema>;
 export type CoordinationRequestCreateInput = z.infer<typeof coordinationRequestCreateSchema>;
 export type EventsQuery = z.infer<typeof eventsQuerySchema>;
 export type GoalStatus = z.infer<typeof goalStatusSchema>;

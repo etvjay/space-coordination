@@ -2521,6 +2521,45 @@ a.tab:hover {
   margin-top: var(--s-5);
 }
 
+.agent-create {
+  margin-bottom: var(--s-4);
+  padding-bottom: var(--s-4);
+  border-bottom: 1px dashed var(--hair);
+}
+
+.agent-create-row {
+  display: flex;
+  gap: var(--s-2);
+  align-items: center;
+}
+
+.agent-create-row input {
+  flex: 1;
+  min-width: 0;
+}
+
+.review-decide {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-2);
+  align-items: center;
+}
+
+.review-decide input {
+  flex: 1;
+  min-width: 200px;
+}
+
+.review-dossier {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--s-3);
+  align-items: center;
+  margin-top: var(--s-4);
+  padding-top: var(--s-4);
+  border-top: 1px solid var(--hair);
+}
+
 .console-ok {
   margin: var(--s-4) 0 0;
   color: var(--ok);

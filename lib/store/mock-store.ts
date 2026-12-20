@@ -9,6 +9,7 @@
  */
 
 import type {
+  AgentPrincipalRecord,
   ArtifactVersionRecord,
   CommandContext,
   CommandResult,
@@ -34,6 +35,7 @@ import type {
 } from "./types";
 import { StoreError } from "./types";
 import type {
+  AgentCreateInput,
   CoordinationDeclineInput,
   CoordinationRequestCreateInput,
   CoordinationRespondInput,
@@ -546,6 +548,43 @@ function createMockStore(): SpaceCoordStore {
         },
       });
       return { data: clone(space), event: clone(event) };
+    },
+
+    async createAgentPrincipal(
+      goalId: string,
+      input: AgentCreateInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<AgentPrincipalRecord>> {
+      const state = getState();
+      const goal = state.goals.get(goalId);
+      if (!goal) {
+        throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+          goal_id: goalId,
+        });
+      }
+      const agent: AgentPrincipalRecord = {
+        id: crypto.randomUUID(),
+        organization_id: ctx.organizationId,
+        principal_type: "agent",
+        display_name: input.display_name,
+        status: "active",
+        created_at: nowIso(),
+        simulated: true,
+      };
+      const event = appendEvent(state, {
+        ctx,
+        goalId,
+        eventType: "agent_principal.created",
+        aggregateType: "principal",
+        aggregateId: agent.id,
+        data: {
+          goal_id: goalId,
+          agent_principal_id: agent.id,
+          display_name: agent.display_name,
+          simulated: true,
+        },
+      });
+      return { data: clone(agent), event: clone(event) };
     },
 
     async createCoordinationRequest(

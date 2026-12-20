@@ -33,6 +33,7 @@ import {
   mandateCreateSchema,
   membershipGrantSchema,
   membershipRevokeSchema,
+  agentCreateSchema,
   sourceSpaceCreateSchema,
   taskCreateSchema,
   taskTransitionSchema,
@@ -352,6 +353,28 @@ export async function createSourceSpaceHandler(request: Request, goalId: string)
     capability: "space.create",
     schema: sourceSpaceCreateSchema,
     execute: (input, ctx) => getStore().createSourceSpace(param.value, input, ctx),
+  });
+}
+
+// ---------------------------------------------------------------------------
+// POST /api/v1/goals/{goalId}/agents
+// ---------------------------------------------------------------------------
+
+/**
+ * Creates an agent principal in the caller's organization so a self-serve owner can issue a
+ * mandate to it without knowing any principal id up front. The row is org-scoped; the command
+ * is goal-scoped only so the domain event carries a goal_id.
+ */
+export async function createAgentHandler(request: Request, goalId: string): Promise<Response> {
+  const param = parseGoalIdParam(goalId);
+  if (!param.ok) {
+    return errorResponse(param.status, param.code, param.message, getRequestId(request));
+  }
+  return handleCommand(request, {
+    operation: "agent.create",
+    capability: "agent.create",
+    schema: agentCreateSchema,
+    execute: (input, ctx) => getStore().createAgentPrincipal(param.value, input, ctx),
   });
 }
 

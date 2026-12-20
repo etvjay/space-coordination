@@ -20,6 +20,7 @@
 import { createHash } from "node:crypto";
 import type {
   AcceptanceDecisionInput,
+  AgentPrincipalRecord,
   AcceptanceDecisionRecord,
   AccountProvisionInput,
   AccountProvisionResult,
@@ -88,6 +89,7 @@ import type {
   CoordinationRespondInput,
   DependencyCreateInput,
   DossierAssembleInput,
+  AgentCreateInput,
   GoalCreateInput,
   MandateCreateInput,
   SourceSpaceCreateInput,
@@ -1814,6 +1816,92 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             },
           });
           const result: CommandResult<SourceSpaceRecord> = { data: space, event };
+          await completeIdempotent(tx, idem.id, 201, result);
+          return result;
+        }),
+      );
+    },
+
+    async createAgentPrincipal(
+      goalId: string,
+      input: AgentCreateInput,
+      ctx: CommandContext,
+    ): Promise<CommandResult<AgentPrincipalRecord>> {
+      return withDb("createAgentPrincipal", (db) =>
+        db.transaction(async (tx) => {
+          const operation = "agent.create";
+          const idem = await beginIdempotent(tx, {
+            principalId: ctx.principalId,
+            operation,
+            key: ctx.idempotencyKey,
+            requestHash: hashOperationInput(operation, { goalId, input }),
+          });
+          if (idem.kind === "conflict") throw idempotencyConflict(operation);
+          if (idem.kind === "replay") {
+            return idem.response as CommandResult<AgentPrincipalRecord>;
+          }
+
+          const goalResult = await tx.query<{ id: string; organization_id: string }>(
+            "select id, organization_id from goal_spaces where id = $1",
+            [goalId],
+          );
+          if (!goalResult.rows[0]) {
+            throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
+              goal_id: goalId,
+            });
+          }
+          assertTenant(
+            goalResult.rows[0].organization_id,
+            ctx,
+            "GOAL_NOT_FOUND",
+            "Goal Space not found or not visible.",
+            { goal_id: goalId },
+          );
+          await assertScope(tx, ctx, "agent.create", goalId, null);
+
+          const inserted = await tx.query<{
+            id: string;
+            organization_id: string;
+            principal_type: "agent";
+            display_name: string;
+            status: "active";
+            created_at: string | Date;
+          }>(
+            `insert into principals (organization_id, principal_type, display_name, status)
+             values ($1, 'agent', $2, 'active')
+             returning id, organization_id, principal_type, display_name, status, created_at`,
+            [ctx.organizationId, input.display_name],
+          );
+          const row = inserted.rows[0];
+          if (!row) throw new Error("principals insert returned no row");
+          const agent: AgentPrincipalRecord = {
+            id: row.id,
+            organization_id: row.organization_id,
+            principal_type: "agent",
+            display_name: row.display_name,
+            status: "active",
+            created_at:
+              typeof row.created_at === "string" ? row.created_at : row.created_at.toISOString(),
+            simulated: false,
+          };
+          const event = await insertEvent(tx, {
+            organizationId: ctx.organizationId,
+            goalId,
+            actorPrincipalId: ctx.principalId,
+            actorType: "human",
+            eventType: "agent_principal.created",
+            aggregateType: "principal",
+            aggregateId: agent.id,
+            traceId: ctx.traceId,
+            idempotencyKey: ctx.idempotencyKey,
+            data: {
+              goal_id: goalId,
+              agent_principal_id: agent.id,
+              display_name: agent.display_name,
+              simulated: false,
+            },
+          });
+          const result: CommandResult<AgentPrincipalRecord> = { data: agent, event };
           await completeIdempotent(tx, idem.id, 201, result);
           return result;
         }),
