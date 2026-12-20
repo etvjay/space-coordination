@@ -358,6 +358,27 @@ export default async function DecisionDossierPage({
         </div>
       )}
 
+      <h2>Evidence warnings</h2>
+      {(content.evidence_warnings ?? []).length === 0 ? (
+        <div className="panel">
+          <div className="panel-body">
+            <p className="small muted">No evidence warnings: page text and bytes match their recorded hashes and no document is stale or undated.</p>
+          </div>
+        </div>
+      ) : (
+        <div className="panel">
+          <div className="panel-body">
+            <ul className="small">
+              {(content.evidence_warnings ?? []).map((warning, index) => (
+                <li key={`${warning.kind}-${warning.document_id}-${index}`}>
+                  <span className="badge-mono">{warning.kind}</span> {warning.message}
+                </li>
+              ))}
+            </ul>
+          </div>
+        </div>
+      )}
+
       <h2>Human decisions</h2>
       {content.human_decisions.length === 0 ? (
         <div className="panel">

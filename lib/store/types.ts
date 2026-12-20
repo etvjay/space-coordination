@@ -979,6 +979,18 @@ export interface DossierHumanDecision {
   created_at: string;
 }
 
+export interface DossierEvidenceWarning {
+  kind:
+    | "stale_document"
+    | "undated_document"
+    | "page_text_mismatch"
+    | "page_text_hash_not_recorded"
+    | "document_bytes_mismatch";
+  document_id: string;
+  document_filename: string | null;
+  message: string;
+}
+
 export interface DecisionDossierContent {
   schema_version: "spacecoord.dossier.v1";
   generated_at: string;
@@ -996,6 +1008,7 @@ export interface DecisionDossierContent {
     unverified_anchor_count: number;
   };
   verification_runs: DossierVerificationRun[];
+  evidence_warnings: DossierEvidenceWarning[];
   human_decisions: DossierHumanDecision[];
   limitations: string[];
   disclaimer: string;

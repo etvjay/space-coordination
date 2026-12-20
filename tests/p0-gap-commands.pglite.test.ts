@@ -832,6 +832,11 @@ describe("assembleDecisionDossier and getDecisionDossier (live store, P0 gap com
       expect(content.markdown).toContain(heading);
     }
     expect(content.limitations).toHaveLength(4);
+    // A document with no recorded date is disclosed as an evidence warning, never hidden.
+    expect(content.evidence_warnings.some((warning) => warning.kind === "undated_document")).toBe(
+      true,
+    );
+    expect(content.markdown).toContain("## Evidence warnings");
     expect(content.markdown).toContain(content.disclaimer);
     expect(content.markdown).toContain(
       `- "${QUOTE_RETENTION}" — northstar-dpa-excerpt.pdf p.1 (version ${acceptedVersion.id})`,

@@ -53,6 +53,7 @@ import type {
   DossierUnresolvedRequest,
   DossierUnresolvedTask,
   DossierVerificationRun,
+  DossierEvidenceWarning,
   EventPage,
   EvidenceRecord,
   EvidenceRowInput,
@@ -1010,14 +1011,14 @@ interface DossierHumanDecisionRow {
 
 /** Explicit limitations carried by every dossier (doc 10 §3F: limitations/disclaimer). */
 const DOSSIER_LIMITATIONS: readonly string[] = [
-  "Verification is structural only: a valid page anchor proves the quoted passage occurs on the cited document page; it does not certify truth, authenticity, currency, compliance or correct interpretation.",
+  "Verification is structural and integrity-bound only: a valid page anchor proves the quoted passage occurs on the cited document page, and the integrity check proves the stored page text and document bytes still match the sha256 recorded at extraction and upload. It does not certify truth, authenticity, compliance or correct interpretation; currency is reported separately from an optional document date and never fails a run.",
   "This dossier is composed exclusively from accepted artifact versions; draft, submitted, under_review, revision_requested and rejected versions are excluded.",
   "Unresolved items are listed explicitly and are never averaged as zero or collapsed into a score: open requests, blocked tasks, uncovered criteria and pending decisions remain visible gaps.",
   "There is no deterministic conflict detection: contradicting sources or statements are not automatically reconciled or flagged by this composition.",
 ];
 
 const DOSSIER_DISCLAIMER =
-  "FICTIONAL DEMONSTRATION MATERIAL — this dossier is a buildathon demonstration artefact, not legal, security or investment advice.";
+  "Demonstration dossier — this is a buildathon demonstration artefact, not legal, security or investment advice. Where the goal's source documents are real public documents, every quote is anchored to the vendor's own published page.";
 
 /** Deterministic markdown rendering of a composed dossier (doc 10 §3F). */
 function renderDecisionDossierMarkdown(
@@ -1109,6 +1110,16 @@ function renderDecisionDossierMarkdown(
       lines.push(
         `- ${run.result} — ${run.check_set_id} ${run.check_set_revision} (version ${run.artifact_version_id}, completed ${run.completed_at ?? "unknown"})`,
       );
+    }
+  }
+  lines.push("");
+  lines.push("## Evidence warnings");
+  lines.push("");
+  if (content.evidence_warnings.length === 0) {
+    lines.push("- none");
+  } else {
+    for (const warning of content.evidence_warnings) {
+      lines.push(`- [${warning.kind}] ${warning.message}`);
     }
   }
   lines.push("");
@@ -3399,6 +3410,111 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             created_at: iso(row.created_at),
           }));
 
+          // 7b. Evidence warnings from the latest verification run of each accepted version:
+          //     stale/undated documents, page text that no longer matches its extraction hash,
+          //     legacy pages without a recorded hash, and stored bytes that no longer match.
+          //     Warnings are disclosed, never hidden and never silently folded into a score.
+          const acceptedVersionIdsForWarnings = acceptedVersions.map(
+            (version) => version.artifact_version_id,
+          );
+          const filenameByDocumentId = new Map<string, string>();
+          for (const criterion of criteria) {
+            for (const anchor of criterion.evidence) {
+              if (anchor.document_filename && !filenameByDocumentId.has(anchor.document_id)) {
+                filenameByDocumentId.set(anchor.document_id, anchor.document_filename);
+              }
+            }
+          }
+          const evidenceWarnings: DossierEvidenceWarning[] = [];
+          if (acceptedVersionIdsForWarnings.length > 0) {
+            const latestRuns = await tx.query<{
+              artifact_version_id: string;
+              findings: unknown;
+            }>(
+              `select distinct on (vr.artifact_version_id)
+                      vr.artifact_version_id, vr.findings
+                 from verification_runs vr
+                where vr.artifact_version_id = any($1::uuid[])
+                order by vr.artifact_version_id, vr.created_at desc, vr.id desc`,
+              [acceptedVersionIdsForWarnings],
+            );
+            for (const runRow of latestRuns.rows) {
+              const findingsList = Array.isArray(runRow.findings)
+                ? (runRow.findings as Array<Record<string, unknown>>)
+                : [];
+              const integrity = findingsList.find((entry) => entry && entry.code === "EVIDENCE_INTEGRITY");
+              if (!integrity) continue;
+              const nameOf = (documentId: string): string | null =>
+                filenameByDocumentId.get(documentId) ?? null;
+              const labelOf = (documentId: string): string =>
+                filenameByDocumentId.get(documentId) ?? documentId;
+              const freshness = Array.isArray(integrity.freshness)
+                ? (integrity.freshness as Array<Record<string, unknown>>)
+                : [];
+              for (const row of freshness) {
+                const documentId = String(row.document_id ?? "");
+                if (row.status === "stale") {
+                  evidenceWarnings.push({
+                    kind: "stale_document",
+                    document_id: documentId,
+                    document_filename: nameOf(documentId),
+                    message: `Document "${labelOf(documentId)}" is stale: dated ${String(
+                      row.document_date ?? "unknown",
+                    )}, ${String(row.age_days ?? "?")} days old at verification (threshold ${String(
+                      row.threshold_days ?? "?",
+                    )} days).`,
+                  });
+                } else if (row.status === "undated") {
+                  evidenceWarnings.push({
+                    kind: "undated_document",
+                    document_id: documentId,
+                    document_filename: nameOf(documentId),
+                    message: `Document "${labelOf(documentId)}" has no recorded document date; freshness could not be assessed.`,
+                  });
+                }
+              }
+              const pageText = Array.isArray(integrity.page_text)
+                ? (integrity.page_text as Array<Record<string, unknown>>)
+                : [];
+              for (const row of pageText) {
+                const documentId = String(row.document_id ?? "");
+                if (row.status === "mismatch") {
+                  evidenceWarnings.push({
+                    kind: "page_text_mismatch",
+                    document_id: documentId,
+                    document_filename: nameOf(documentId),
+                    message: `Document "${labelOf(documentId)}" page ${String(
+                      row.page_number ?? "?",
+                    )} text no longer matches the sha256 recorded at extraction.`,
+                  });
+                } else if (row.status === "not_recorded") {
+                  evidenceWarnings.push({
+                    kind: "page_text_hash_not_recorded",
+                    document_id: documentId,
+                    document_filename: nameOf(documentId),
+                    message: `Document "${labelOf(documentId)}" page ${String(
+                      row.page_number ?? "?",
+                    )} was extracted before page hashing existed; its text hash is not recorded.`,
+                  });
+                }
+              }
+              const documentBytes = Array.isArray(integrity.document_bytes)
+                ? (integrity.document_bytes as Array<Record<string, unknown>>)
+                : [];
+              for (const row of documentBytes) {
+                const documentId = String(row.document_id ?? "");
+                if (row.status === "mismatch") {
+                  evidenceWarnings.push({
+                    kind: "document_bytes_mismatch",
+                    document_id: documentId,
+                    document_filename: nameOf(documentId),
+                    message: `Document "${labelOf(documentId)}" stored bytes no longer match the sha256 recorded at upload.`,
+                  });
+                }
+              }
+            }
+          }
+
           // 8. Compose the deterministic dossier content.
           const baseContent: Omit<DecisionDossierContent, "markdown"> = {
             schema_version: "spacecoord.dossier.v1",
@@ -3412,10 +3528,11 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             assembled_by_principal_id: ctx.principalId,
             basis: "accepted_versions_only",
             accepted_versions: acceptedVersions,
-            executive_summary: `Decision dossier for "${goal.title}" (criteria ${goal.criteria_revision}): ${coveredRequired} of ${totalRequired} required criteria are supported by valid page-anchored evidence in ${acceptedVersions.length} accepted artifact version(s). Explicit unresolved items: ${unresolved.open_requests.length} open request(s), ${unresolved.blocked_tasks.length} blocked task(s), ${uncoveredCriteria.length} uncovered criterion/criteria, ${unresolved.pending_decisions.length} pending decision(s). Composed from accepted versions only; verification is structural and does not certify truth, authenticity or compliance.`,
+            executive_summary: `Decision dossier for "${goal.title}" (criteria ${goal.criteria_revision}): ${coveredRequired} of ${totalRequired} required criteria are supported by valid page-anchored evidence in ${acceptedVersions.length} accepted artifact version(s). Explicit unresolved items: ${unresolved.open_requests.length} open request(s), ${unresolved.blocked_tasks.length} blocked task(s), ${uncoveredCriteria.length} uncovered criterion/criteria, ${unresolved.pending_decisions.length} pending decision(s). Composed from accepted versions only; verification is structural and does not certify truth, authenticity or compliance. Evidence warnings: ${evidenceWarnings.length} (see Evidence warnings).`,
             criteria,
             unresolved,
             verification_runs: verificationRuns,
+            evidence_warnings: evidenceWarnings,
             human_decisions: humanDecisions,
             limitations: [...DOSSIER_LIMITATIONS],
             disclaimer: DOSSIER_DISCLAIMER,
