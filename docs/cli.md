@@ -202,17 +202,21 @@ Edges: draft→ready, ready→in_progress, in_progress→submitted|blocked|cance
 blocked→ready, submitted→completed (requires an accepted artifact version).
 Domain errors: `TASK_TRANSITION_INVALID`, `TASK_STILL_BLOCKED`, `TASK_NOT_COMPLETABLE`.
 
-### `run` — agent executions (real Fireworks Nexus Auto call)
+### `run` — agent executions (one real model call through the resolved runtime)
 
 ```bash
-node cli/spacecoord.mjs run start --task <taskId> --goal <goalId> [--space <spaceId>]
+node cli/spacecoord.mjs run start --task <taskId> --goal <goalId> [--space <spaceId>] [--runtime <id>]
 node cli/spacecoord.mjs run show --id <executionId> --goal <goalId>
 ```
 
 `run start` waits for completion (server budget 60 s; CLI timeout 120 s) and prints the
-served model, provider-reported cost, duration, draft artifact version id and evidence anchor
-count. Exit 1 with `EXECUTION_FAILED` when the provider or output validation fails (the
+served model, runtime, provider-reported cost, duration, draft artifact version id and evidence
+anchor count. Exit 1 with `EXECUTION_FAILED` when the provider or output validation fails (the
 failed execution row is persisted). `--key` replays the recorded chain instead of re-billing.
+`--runtime` picks an adapter from `spacecoord runtimes` (default `fireworks-nexus`): an unknown
+id answers 422 `RUNTIME_UNKNOWN`, an unconfigured adapter 501 `RUNTIME_NOT_CONFIGURED` naming
+the missing env vars, and a mandate whose `scope_json.allowed_runtimes` excludes it 422
+`MANDATE_SCOPE_DENIED` — before any provider call, never a silent fallback.
 
 ### `verify` — deterministic evidence verification
 
@@ -223,8 +227,49 @@ node cli/spacecoord.mjs verify --version <versionId>
 Runs the deterministic check set (`POST /api/v1/artifact-versions/{versionId}/verification-runs`)
 and prints per-criterion outcomes (`QUOTE_FOUND`, `PAGE_OUT_OF_RANGE`, …), pass/fail counts
 and the evidence-completeness measurement. Result: `passed | failed | inconclusive | error`.
-Verification is structural: a valid anchor proves the quote occurs on the cited page, not
-that the source is true. Exit 0 whenever the check set ran; read the result for the outcome.
+Verification is structural and integrity-bound: a valid anchor proves the quote occurs on the
+cited page, and the `EVIDENCE_INTEGRITY` finding re-hashes stored page text against the sha256
+recorded at extraction and stored bytes against the upload sha256 (a mismatch fails the run) and
+reports freshness from the optional document date (stale > 365 days, undated when absent — never
+a failure). It still does not prove the source is true. Exit 0 whenever the check set ran; read
+the result for the outcome.
+
+### `runtimes` — execution runtime adapters
+
+```bash
+node cli/spacecoord.mjs runtimes
+```
+
+Reads `GET /api/v1/runtimes` (public, secret-free): each adapter's id, provider, label, requested
+model, whether it is configured in this deployment, whether it is the default, and the missing
+environment variables when it is not. On the production deployment `fireworks-nexus` is
+configured and `openai-compatible` is listed as not configured.
+
+### `performance` — how agents and humans performed on a goal
+
+```bash
+node cli/spacecoord.mjs performance --goal <goalId>
+```
+
+Reads `GET /api/v1/goals/{goalId}/performance` (public). Per agent: scope (Source Spaces,
+mandates), executions (completed / total, success rate, average duration, provider-reported
+cost, tokens, models and runtimes served), artifacts (produced, accepted, acceptance rate) and
+evidence anchors recorded. Per human: roles with scope, commands by type, acceptance decisions.
+Rates are `n/a` when nothing finished yet (the API returns null, never 0); an acceptance rate is
+a record of human decisions, not a quality score.
+
+### `assess` — advisory support assessment
+
+```bash
+node cli/spacecoord.mjs assess --version <versionId>
+```
+
+Posts `POST /api/v1/artifact-versions/{versionId}/support-assessments` and prints the summary
+(`supports | partial | contradicts | unclear` per anchor, overall `mixed | supported |
+unsupported | unclear | no_evidence`) with each rationale. Advisory only: it writes
+`advisory_assessments`, never `verification_runs`, never changes the deterministic result and
+never sets acceptance. `GET` on the same path (and the MCP tool `list_support_assessments`)
+lists recorded assessments.
 
 ### `accept` — human acceptance decision
 

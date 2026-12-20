@@ -1208,8 +1208,13 @@ paths:
     post:
       summary: Start a Due Diligence agent execution (inline, idempotency-keyed)
       description: >-
-        Runs one real Fireworks Nexus Auto call INLINE (the request stays open until it
-        completes; server budget 60 s, ≤3 attempts) and records the durable execution row.
+        Runs one real model call INLINE (the request stays open until it completes; server
+        budget 60 s, ≤3 attempts) through the resolved execution runtime and records the durable
+        execution row with runtime_id. The body may carry runtime_id (default fireworks-nexus);
+        an unknown id answers 422 RUNTIME_UNKNOWN, an unconfigured adapter 501
+        RUNTIME_NOT_CONFIGURED naming the missing env vars, and a mandate whose
+        scope_json.allowed_runtimes excludes the runtime answers 422 MANDATE_SCOPE_DENIED before
+        any provider call. No silent fallback exists.
         201 = completed: data.artifact_version is the DRAFT version, data.evidence_ids the
         candidate evidence rows. 200 = the provider or the output validator failed: the
         execution row is persisted status=failed with a stable error class in data.error and
@@ -1229,7 +1234,11 @@ paths:
         required: false
         content:
           application/json:
-            schema: { $ref: '#/components/schemas/EmptyCommandBody' }
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                runtime_id: { type: string, enum: [fireworks-nexus, openai-compatible] }
       responses:
         '201':
           description: Execution completed; draft artifact version + evidence recorded
@@ -2715,3 +2724,97 @@ paths:
         '403': { description: "FORBIDDEN — out of scope or role_escalation" }
         '404': { description: "MEMBERSHIP_NOT_FOUND" }
         '409': { description: "MEMBERSHIP_ALREADY_REVOKED | FORBIDDEN (last_owner)" }
+  /runtimes:
+    get:
+      summary: List execution runtime adapters (public, secret-free)
+      description: >-
+        Every execution runtime adapter this deployment knows: id, provider, label, requested
+        model, whether it is configured (base URL and API key present), whether it is the default,
+        and a note naming the missing environment variables when it is not. Requesting an
+        unconfigured adapter on an execution answers 501 RUNTIME_NOT_CONFIGURED; an unknown id
+        answers 422 RUNTIME_UNKNOWN. There is no silent fallback to another runtime.
+      security: []
+      responses:
+        '200':
+          description: Adapter list
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [default_runtime, runtimes]
+                properties:
+                  default_runtime: { type: string }
+                  runtimes:
+                    type: array
+                    items:
+                      type: object
+                      properties:
+                        id: { type: string }
+                        provider: { type: string }
+                        label: { type: string }
+                        model: { type: string }
+                        configured: { type: boolean }
+                        is_default: { type: boolean }
+                        note: { type: string, nullable: true }
+  /goals/{goalId}/performance:
+    get:
+      summary: Per-agent and per-human performance for a Goal Space (public read)
+      description: >-
+        Computed from stored rows only (executions, artifact versions, acceptance decisions,
+        verification runs, memberships, mandates, domain events, evidence). Per agent: scope,
+        mandates, executions (total, completed, failed, success_rate, avg_duration_ms,
+        total_cost_usd from provider-reported cost, tokens, models_served, runtimes_served),
+        artifacts (versions_produced, accepted, revision_requested, rejected, pending_review,
+        acceptance_rate) and evidence_anchors_recorded. Per human: roles with scope, commands by
+        type, acceptance decisions, verifications run. Rates are ratios over their stated
+        denominator and are null when no finished item exists — never zero for missing data; an
+        acceptance rate records human decisions, not quality. Mock mode returns zero activity with
+        simulated=true.
+      parameters:
+        - $ref: '#/components/parameters/GoalId'
+      responses:
+        '200':
+          description: Performance projection
+          content:
+            application/json:
+              schema: { type: object }
+        '404': { description: GOAL_NOT_FOUND }
+  /artifact-versions/{versionId}/support-assessments:
+    post:
+      summary: Advisory model-assisted support assessment of every evidence anchor
+      description: >-
+        Asks the resolved runtime, for each evidence anchor, whether the quoted passage supports
+        the criterion it is attached to (supports | partial | contradicts | unclear) with a short
+        rationale. Verdicts are stored in advisory_assessments — never in verification_runs —
+        never change the deterministic verification result and never set acceptance. A version
+        with no evidence rows records summary no_evidence without a model call. A truncated or
+        schema-invalid model answer answers 502 SUPPORT_ASSESSMENT_OUTPUT_INVALID and records
+        nothing.
+      security: [{ bearerAuth: [] }]
+      parameters:
+        - { name: versionId, in: path, required: true, schema: { type: string, format: uuid } }
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/EmptyCommandBody' }
+      responses:
+        '201':
+          description: Advisory assessment recorded
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/EventedResponse' }
+        '502': { description: "SUPPORT_ASSESSMENT_OUTPUT_INVALID — model answer truncated or invalid; nothing recorded" }
+    get:
+      summary: Read advisory support assessments for a version, newest first (public read)
+      security: []
+      parameters:
+        - { name: versionId, in: path, required: true, schema: { type: string, format: uuid } }
+      responses:
+        '200':
+          description: Advisory assessments (data.assessments, data.sets_acceptance always false)
+          content:
+            application/json:
+              schema: { type: object }
+        '404': { description: ARTIFACT_VERSION_NOT_FOUND }

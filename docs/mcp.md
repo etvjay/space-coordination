@@ -45,6 +45,9 @@ Client configuration (example, Claude Desktop `claude_desktop_config.json`):
 | `get_space_view` | none (public) | Goal, topology (spaces, tasks, blocked flags), open requests, agent execution feed with model, latency, cost, verification outcome |
 | `get_dossier` | none (public) | Decision dossier: per-criterion quotes from accepted versions, unresolved items, human decisions |
 | `list_events` | none (public) | Append-only event log, with `since` catch-up and `limit` |
+| `get_performance` | none (public) | Per-agent and per-human performance for a Goal Space from stored rows: scope, executions, success rate, cost, models/runtimes, artifacts, acceptance rate, commands, decisions. Null rates when nothing finished yet |
+| `list_runtimes` | none (public) | Execution runtime adapters, whether each is configured, and the default id (secret-free) |
+| `list_support_assessments` | none (public) | Advisory support assessments for an artifact version: model verdict per evidence anchor with rationale; advisory only, never changes verification or acceptance |
 | `get_session` | session | Principal, organization, email verification, capabilities, grants, owned Goal Spaces |
 | `list_memberships` | session | Roster with role and scope (`source_space_id` null = whole goal) |
 | `create_task` | session + `SPACECOORD_MCP_WRITES=1` | Create a task in a Source Space (fresh `Idempotency-Key` per call) |
@@ -53,8 +56,11 @@ Client configuration (example, Claude Desktop `claude_desktop_config.json`):
 
 ## Least privilege, by default
 
-- **Read-only without a credential.** The three public tools work with no token because the
-  Space View, dossier and event log are public projections by design.
+- **Read-only without a credential.** The six public tools work with no token because the
+  Space View, dossier, event log, performance projection, runtime list and advisory assessments
+  are public projections by design. The new tools are reads only, so the MCP server adds no
+  privilege: the three mutating tools are still the only writes and still need the session and
+  the opt-in.
 - **Writes need two things**: a session (`SPACECOORD_TOKEN`) *and* the operator's
   `SPACECOORD_MCP_WRITES=1`. Without the token the tool answers "needs a session"; with a token
   but no opt-in it answers "writes are disabled" and sends nothing. The test suite asserts
