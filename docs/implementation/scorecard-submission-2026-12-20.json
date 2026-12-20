@@ -48,7 +48,7 @@
   },
   "9_engineering": {
    "score": 3,
-   "evidence": "Public repo github.com/etvjay/space-coordination: 43 test files / 392 tests green (2 skipped), tsc clean, build 42 routes, CI green on GitHub Actions on every push; schema invariants + triggers tested against the real migrations (PGlite, migration 003 account security); tenant isolation at the store boundary (18 command surfaces + read scoping, tests/tenant-isolation.pglite.test.ts); per-Source-Space authorization (tests/space-authorization.pglite.test.ts, tests/memberships.pglite.test.ts); account security (tests/account-security.pglite.test.ts: verification gate, single-use tokens, recovery codes, handlers); execution idempotency regression-tested across process restarts; honest-limits sections in README + docs; fresh-clone quickstart in README; MCP server over stdio with a spawn-level protocol test (tests/mcp.test.ts).",
+   "evidence": "Public repo github.com/etvjay/space-coordination: 43 test files / 392 tests green (2 skipped), tsc clean, build 42 routes, CI green on GitHub Actions on every push; schema invariants + triggers tested against the real migrations (PGlite, migration 003 account security); tenant isolation at the store boundary (18 command surfaces + read scoping, tests/tenant-isolation.pglite.test.ts); per-Source-Space authorization (tests/space-authorization.pglite.test.ts, tests/memberships.pglite.test.ts); account security (tests/account-security.pglite.test.ts: verification gate, single-use tokens, recovery codes, handlers); execution idempotency regression-tested across process restarts; honest-limits sections in README + docs; fresh-clone quickstart in README; MCP server over stdio with a spawn-level protocol test (tests/mcp.test.ts). Judge-facing reproduction guide docs/REPRODUCE.md verified from a fresh clone 2026-12-20 (npm install 8s, build ok, dev 200, /api/health mode mock, goal create 201 simulated, demo-run 409 MOCK_UNSUPPORTED) with a table mapping every reported number to the row or response it comes from.",
    "gaps": "No external audit (honest)."
   },
   "10_proof_trust": {
@@ -72,6 +72,21 @@
    "gaps": "None material."
   }
  },
- "updated": "2026-12-20T19:40:00Z",
- "hard_rules_note": "Hard rule NOT yet clear: the 4-beat video is not recorded and the Builder Portal submission is not filed (axis 12 gap). Everything the build side can close is closed; the arithmetic is 59/78 = 75.6% and the gate stays FIX-FIRST until the video exists and the form is submitted."
+ "updated": "2026-12-20T20:45:00Z",
+ "hard_rules_note": "Hard rule NOT yet clear: the 4-beat video is not recorded and the Builder Portal submission is not filed (axis 12 gap). Everything the build side can close is closed; the arithmetic is 59/78 = 75.6% and the gate stays FIX-FIRST until the video exists and the form is submitted.",
+ "rubric_alignment": {
+  "track": "Indie",
+  "weights": {
+   "user_value": 40,
+   "technical_execution": 30,
+   "presentation_demo": 25,
+   "documentation": 5
+  },
+  "where": {
+   "user_value": "docs/submission/submission-draft.md 'Rubric alignment' (measured vs assumed table) + video Beat 1",
+   "technical_execution": "tests 43/392, docs/implementation/, README honest limits",
+   "presentation_demo": "docs/submission/video-script.md (4 portal beats, human speaker)",
+   "documentation": "docs/REPRODUCE.md, README quickstart, openapi.yaml, docs/cli.md, docs/mcp.md"
+  }
+ }
 }

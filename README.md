@@ -70,6 +70,9 @@ and human acceptance, on a fictional vendor-evaluation workflow.
 
 ## Quickstart
 
+Judge-facing reproduction guide (fresh-clone outputs, mock and live mode, model and
+configuration details, how each reported number is checked): **[`docs/REPRODUCE.md`](docs/REPRODUCE.md)**.
+
 Requires Node 22+ (built on Node 26) and npm. Python 3.10+ with `reportlab` is needed only to
 regenerate the fixture PDFs (`pypdf` optional for the build-time check; `unpdf` ships as an npm
 dependency and powers `verify:fixtures`).

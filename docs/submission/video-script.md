@@ -29,7 +29,12 @@ camera + mic enabled in HackerSquad, this script beside you. Have these tabs ope
 >
 > I built SpaceCoord for the person I know best: a project owner running a vendor evaluation
 > across parallel human and agent workstreams, where every acceptance decision has to trace
-> back to a source document. Chat threads don't give you that trace. This does."
+> back to a source document. Chat threads don't give you that trace. This does.
+>
+> The numbers, split honestly: on this five-document, eleven-page packet, the agent pass costs
+> between half a cent and under a cent and lands in two to seven seconds. An analyst finding
+> the same quotes by hand is twenty to forty minutes — that's my estimate, not a measurement.
+> Either way, the person stops searching and starts deciding."
 
 ---
 
@@ -79,8 +84,9 @@ card appear at the top of the feed (the 2-second polling picks it up).
 **Say while it runs (~6 seconds — let it breathe, this is the money shot):**
 > "And this button isn't a canned demo. Clicking it triggers a real Nexus Auto inference
 > call right now — you can see the cost is under a cent, the serving model appears with the
-> result… and the deterministic checker verified five evidence anchors from the document
-> pages. Nothing is auto-accepted: acceptance stays a human decision."
+> result… and the deterministic checker verified every evidence anchor against the document
+> pages — a quote only counts if it occurs verbatim on the page it cites. Nothing is
+> auto-accepted: acceptance stays a human decision."
 
 **Screen:** point at the newest card once it lands (model, cost, verification chip).
 

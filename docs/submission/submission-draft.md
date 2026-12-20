@@ -92,13 +92,59 @@ be in before it closes.
 > published at `docs/submission/post-buildathon-plan.md`. Built with an AI coding crew (Hermes Agent through Nexus Auto) with human review of
 > every commit; all demo data is fictional and labelled.
 
+## Rubric alignment (Indie track: User value 40 / Technical 30 / Presentation 25 / Documentation 5)
+
+**User value (40%).** Who: the project owner running a vendor evaluation across parallel
+human and agent workstreams, where every acceptance decision has to trace back to a source
+document. The benefit, with measured parts and assumed parts separated:
+
+| | Measured on the live demo | Assumed baseline (stated) |
+|---|---|---|
+| Packet | 5 documents, 11 pages (`demo-fixtures/pdf/manifest.json`) | an analyst reads the same 11 pages with a 3-criterion checklist |
+| Agent pass | $0.0005–$0.0065 per execution (11 executions, $0.0297 total, Space View `agent_activity`) | — |
+| Time | 2.2–7.1 s per execution | 20–40 min of analyst time to locate the same verbatim quotes (≈3–5 min/page, no interruptions) — **assumption** |
+| Cost of that step | under a cent | $20–$40 at a $60/h loaded rate — **assumption** |
+| Output | 3/3 required criteria covered with verbatim page-anchored quotes (evidence completeness 3/3) | same quotes, hand-copied |
+
+What changes for the user: the analyst stops searching and starts deciding (accept or reject
+with the quote, document and page in front of them). What adoption costs: a browser and a
+signup (self-serve at `/signup`), or the zero-dependency CLI / MCP server; one provider key
+for runtime inference. Adoption barriers we name rather than hide: a team has to move its
+acceptance ritual into a Goal Space; mail-based verification needs a provider key; a principal
+belongs to one organization.
+
+**Technical execution (30%).** Working end to end on production: 43 test files / 392 tests,
+CI green, real Postgres migrations tested in PGlite, immutable submitted versions and
+append-only events enforced by triggers, deterministic evidence checks (a quote must occur
+verbatim on the cited page), tenant isolation at the store boundary (404 across
+organizations), per-Source-Space roles with no escalation, an honest mock mode that refuses
+to fake a model call (`MOCK_UNSUPPORTED`). Failure cases and limits are written down in the
+README honest-limits section and `docs/REPRODUCE.md` §6. Evidence: `docs/implementation/`.
+
+**Presentation and demonstration (25%).** `docs/submission/video-script.md`: four beats
+matching the portal's demo guide (problem and who, design and Nexus use with the coding agent
+and model option, a real run on screen, "My favorite feature about Fireworks Nexus is…"),
+~3:30 for a 4-minute target, recorded by the builder as themselves.
+
+**Documentation (5%).** `docs/REPRODUCE.md` (fresh-clone outputs, mock and live mode, model
+and configuration details, how to reproduce each reported number), `README.md` quickstart,
+`docs/implementation/openapi.yaml` (32 paths), `docs/cli.md`, `docs/mcp.md`, and the
+`docs/implementation/P0-STATUS-*.md` close-outs with commit ids.
+
+**Required for both tracks.** Proof of Nexus use: `docs/submission/nexus-proof.md` (Analytics
+→ Usage and Savings screenshots with the Account ID visible, owner action). Demo video: human
+speaker, no AI voiceover.
+
 ## Pre-submit checklist
 
 - [ ] Video recorded INSIDE HackerSquad (camera + mic), processed and selected — script:
       `docs/submission/video-script.md`
 - [ ] Nexus Analytics + Savings screenshots attached — checklist: `docs/submission/nexus-proof.md`
 - [ ] Live links open as a stranger: landing, guest view, dossier, repo, CI
-- [ ] Repo README quickstart from a fresh clone works
+- [ ] Repo README quickstart from a fresh clone works — verified 2026-12-20 in mock mode:
+      `npm install` 8 s, `next build` ok, `/` `/signup` 200, `/api/health` mode mock, goal
+      create 201 `simulated: true`, Space View 200, `POST /demo-run` 409 `MOCK_UNSUPPORTED`
+      (`docs/REPRODUCE.md` §1)
 - [ ] Judging-partner consent checkbox ticked by the builder
 - [ ] "Submit for judging" pressed; receipt screenshotted with timestamp
 - [ ] Optional Nexus Resets challenges still open on the site (owner actions, 2026-12-20):
