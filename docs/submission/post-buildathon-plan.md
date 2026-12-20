@@ -7,7 +7,7 @@ shippable outcome, a measurable bar, and the gap it closes. Nothing here is clai
 State at the start of the plan (all verified live 2026-12-20, 36/36 checks):
 
 - Live: https://space-coordination-chi.vercel.app (live mode, public guest Space View).
-- 42 test files, 389 tests, CI green on every push.
+- 43 test files, 392 tests, CI green on every push.
 - Self-serve signup, tenant isolation (404 across organizations), per-Source-Space roles with
   no escalation, password reset via one-time recovery codes, email-verification gate.
 
@@ -27,10 +27,10 @@ organization", "no signed design partner".
 | Item | Outcome | Bar |
 |---|---|---|
 | npm-published SDK | `@spacecoord/sdk` on npm — typed client for the public API (auth, goals, spaces, tasks, documents, executions, verification, acceptance, memberships) | A fresh Node project installs it and drives a full chain against production in under 30 lines |
-| MCP server | `spacecoord-mcp` exposing read tools (Space View, dossier, events, roster) and gated write tools (task create/transition, member grant) over stdio | Claude Desktop (or any MCP client) lists the tools, reads the demo goal, and a write tool is refused without a session |
+| MCP server on npm | The stdio server shipped 2026-12-20 (`mcp/spacecoord-mcp.mjs`, 8 tools, writes gated) published as `spacecoord-mcp` with an npx one-liner | `npx spacecoord-mcp` answers `initialize` + `tools/list` from a clean machine; a write tool is refused without `SPACECOORD_TOKEN` and `SPACECOORD_MCP_WRITES=1` |
 | Public OpenAPI drift check | CI step that compares `docs/implementation/openapi.yaml` paths against the Next.js route table | A new route without an OpenAPI entry fails CI |
 
-Gap closed: "no MCP server or npm-published SDK".
+Gap closed: "no npm-published SDK" (the MCP server is in the repo and verified; publishing it is the remaining step).
 
 ## Week 3 (Jan 4-10) — prove the boundary to a sceptic
 
