@@ -472,7 +472,7 @@ function createMockStore(): SpaceCoordStore {
       return { data: clone(goal), event: clone(event) };
     },
 
-    async getGoal(goalId: string): Promise<GoalRecord | null> {
+    async getGoal(goalId: string, _organizationId?: string): Promise<GoalRecord | null> {
       const goal = getState().goals.get(goalId);
       return goal ? clone(goal) : null;
     },
@@ -1721,7 +1721,7 @@ function createMockStore(): SpaceCoordStore {
       return { data: clone(document), event: clone(event) };
     },
 
-    async getDocument(documentId: string): Promise<DocumentRecord | null> {
+    async getDocument(documentId: string, _organizationId?: string): Promise<DocumentRecord | null> {
       const state = getState();
       const document = state.documents.get(documentId);
       if (!document) return null;
@@ -1731,7 +1731,7 @@ function createMockStore(): SpaceCoordStore {
       });
     },
 
-    async listDocuments(goalId: string): Promise<DocumentRecord[]> {
+    async listDocuments(goalId: string, _organizationId?: string): Promise<DocumentRecord[]> {
       const state = getState();
       if (!state.goals.has(goalId)) {
         throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {

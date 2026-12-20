@@ -73,7 +73,7 @@ import type {
   VerificationRunInput,
   VerificationRunRecord,
 } from "./types";
-import { DEMO_RUN_TASK_TITLE, StoreError } from "./types";
+import { DEMO_RUN_TASK_TITLE, StoreError, type StoreErrorCode } from "./types";
 import type {
   CoordinationDeclineInput,
   CoordinationRequestCreateInput,
@@ -1312,14 +1312,24 @@ async function insertSystemEvent(
 async function selectDocumentById(
   executor: DbExecutor,
   documentId: string,
+  organizationId?: string,
 ): Promise<DocumentRecord | null> {
-  const result = await executor.query<DocumentRow>(
-    `select d.*,
-            (select count(*)::int from document_pages p where p.document_id = d.id) as page_count
-       from documents d
-      where d.id = $1`,
-    [documentId],
-  );
+  const result =
+    organizationId === undefined
+      ? await executor.query<DocumentRow>(
+          `select d.*,
+                  (select count(*)::int from document_pages p where p.document_id = d.id) as page_count
+             from documents d
+            where d.id = $1`,
+          [documentId],
+        )
+      : await executor.query<DocumentRow>(
+          `select d.*,
+                  (select count(*)::int from document_pages p where p.document_id = d.id) as page_count
+             from documents d
+            where d.id = $1 and d.organization_id = $2`,
+          [documentId, organizationId],
+        );
   const row = result.rows[0];
   return row ? mapDocument(row) : null;
 }
@@ -1377,6 +1387,26 @@ function roundSeconds(value: string | number): number {
 
 /** The live store implements both the execution surface and self-serve account provisioning. */
 export interface LiveStore extends ExecutionStore, AccountProvisioningStore {}
+
+/**
+ * Tenant guard for command targets: the target row must belong to the caller's organization.
+ * Capabilities are org-wide role grants (lib/auth.ts maps memberships to capability strings
+ * without per-object scoping), so without this check any member of any organization — a fresh
+ * self-serve signup holds `owner` in its own workspace — could act on another tenant's object
+ * by id. A cross-tenant id answers as "not found or not visible" (404) so other tenants' ids
+ * are never confirmed. Backed in SQL by the composite (goal_id, organization_id) foreign keys.
+ */
+function assertTenant(
+  organizationId: string | null | undefined,
+  ctx: CommandContext,
+  code: StoreErrorCode,
+  message: string,
+  details: Record<string, unknown>,
+): void {
+  if (organizationId !== ctx.organizationId) {
+    throw new StoreError(code, message, 404, details);
+  }
+}
 
 function buildLiveStore(resolveDb: () => DbClient): LiveStore {
   async function withDb<T>(
@@ -1481,11 +1511,15 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
       );
     },
 
-    async getGoal(goalId: string): Promise<GoalRecord | null> {
+    async getGoal(goalId: string, organizationId?: string): Promise<GoalRecord | null> {
       return withDb("getGoal", async (db) => {
-        const result = await db.query<GoalRow>("select * from goal_spaces where id = $1", [
-          goalId,
-        ]);
+        const result =
+          organizationId === undefined
+            ? await db.query<GoalRow>("select * from goal_spaces where id = $1", [goalId])
+            : await db.query<GoalRow>(
+                "select * from goal_spaces where id = $1 and organization_id = $2",
+                [goalId, organizationId],
+              );
         const row = result.rows[0];
         return row ? mapGoal(row) : null;
       });
@@ -1510,8 +1544,8 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             return idem.response as CommandResult<SourceSpaceRecord>;
           }
 
-          const goalResult = await tx.query<{ id: string }>(
-            "select id from goal_spaces where id = $1",
+          const goalResult = await tx.query<{ id: string; organization_id: string }>(
+            "select id, organization_id from goal_spaces where id = $1",
             [goalId],
           );
           if (!goalResult.rows[0]) {
@@ -1519,6 +1553,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               goal_id: goalId,
             });
           }
+          assertTenant(goalResult.rows[0].organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: goalId });
 
           const parentSpaceId = input.parent_space_id ?? null;
           if (parentSpaceId !== null) {
@@ -1617,8 +1652,8 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
             return idem.response as CommandResult<CoordinationRequestRecord>;
           }
 
-          const goalResult = await tx.query<{ id: string }>(
-            "select id from goal_spaces where id = $1",
+          const goalResult = await tx.query<{ id: string; organization_id: string }>(
+            "select id, organization_id from goal_spaces where id = $1",
             [input.goal_id],
           );
           if (!goalResult.rows[0]) {
@@ -1626,6 +1661,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               goal_id: input.goal_id,
             });
           }
+          assertTenant(goalResult.rows[0].organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: input.goal_id });
           const requesterResult = await tx.query<{ id: string; goal_id: string }>(
             "select id, goal_id from source_spaces where id = $1",
             [input.requester_space_id],
@@ -1746,6 +1782,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               goal_id: goalId,
             });
           }
+          assertTenant(goal.organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: goalId });
           const spaceResult = await tx.query<{ id: string; goal_id: string }>(
             "select id, goal_id from source_spaces where id = $1",
             [sourceSpaceId],
@@ -1884,6 +1921,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               goal_id: goalId,
             });
           }
+          assertTenant(goal.organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: goalId });
           const dependentResult = await tx.query<TaskRow>(
             "select * from tasks where id = $1 and goal_id = $2",
             [input.dependent_task_id, goalId],
@@ -2076,6 +2114,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               task_id: taskId,
             });
           }
+          assertTenant(current.organization_id, ctx, "TASK_NOT_FOUND", "Task not found or not visible.", { task_id: taskId });
 
           const fromStatus = current.status;
           const toStatus = input.status;
@@ -2232,6 +2271,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               goal_id: goalId,
             });
           }
+          assertTenant(goal.organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: goalId });
           const spaceResult = await tx.query<{ id: string; goal_id: string }>(
             "select id, goal_id from source_spaces where id = $1",
             [sourceSpaceId],
@@ -2359,6 +2399,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               { request_id: requestId },
             );
           }
+          assertTenant(current.organization_id, ctx, "COORDINATION_REQUEST_NOT_FOUND", "Coordination request not found or not visible.", { request_id: requestId });
           if (current.state !== "open") {
             throw new StoreError(
               "COORDINATION_REQUEST_NOT_ACKNOWLEDGEABLE",
@@ -2449,6 +2490,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               { request_id: requestId },
             );
           }
+          assertTenant(current.organization_id, ctx, "COORDINATION_REQUEST_NOT_FOUND", "Coordination request not found or not visible.", { request_id: requestId });
           const respondableStates = ["open", "acknowledged", "in_progress"];
           if (!respondableStates.includes(current.state)) {
             throw new StoreError(
@@ -2670,6 +2712,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               { request_id: requestId },
             );
           }
+          assertTenant(current.organization_id, ctx, "COORDINATION_REQUEST_NOT_FOUND", "Coordination request not found or not visible.", { request_id: requestId });
           const declinableStates = ["open", "acknowledged", "in_progress"];
           if (!declinableStates.includes(current.state)) {
             throw new StoreError(
@@ -2753,6 +2796,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               goal_id: goalId,
             });
           }
+          assertTenant(goalRow.organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: goalId });
           const goal = mapGoal(goalRow);
 
           // 2. Accepted versions of the goal — the only composable basis.
@@ -3734,8 +3778,8 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
           if (idem.kind === "conflict") throw idempotencyConflict(operation);
           if (idem.kind === "replay") return idem.response as CommandResult<DocumentRecord>;
 
-          const goalResult = await tx.query<{ id: string }>(
-            "select id from goal_spaces where id = $1",
+          const goalResult = await tx.query<{ id: string; organization_id: string }>(
+            "select id, organization_id from goal_spaces where id = $1",
             [goalId],
           );
           if (!goalResult.rows[0]) {
@@ -3743,6 +3787,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               goal_id: goalId,
             });
           }
+          assertTenant(goalResult.rows[0].organization_id, ctx, "GOAL_NOT_FOUND", "Goal Space not found or not visible.", { goal_id: goalId });
           const sourceSpaceId = input.source_space_id ?? null;
           if (sourceSpaceId !== null) {
             const spaceResult = await tx.query<{ id: string; goal_id: string }>(
@@ -3874,17 +3919,20 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
       );
     },
 
-    async getDocument(documentId: string): Promise<DocumentRecord | null> {
-      return withDb("getDocument", (db) => selectDocumentById(db, documentId));
+    async getDocument(documentId: string, organizationId?: string): Promise<DocumentRecord | null> {
+      return withDb("getDocument", (db) => selectDocumentById(db, documentId, organizationId));
     },
 
-    async listDocuments(goalId: string): Promise<DocumentRecord[]> {
+    async listDocuments(goalId: string, organizationId?: string): Promise<DocumentRecord[]> {
       return withDb("listDocuments", (db) =>
         db.transaction(async (tx) => {
-          const goalResult = await tx.query<{ id: string }>(
-            "select id from goal_spaces where id = $1",
-            [goalId],
-          );
+          const goalResult =
+            organizationId === undefined
+              ? await tx.query<{ id: string }>("select id from goal_spaces where id = $1", [goalId])
+              : await tx.query<{ id: string }>(
+                  "select id from goal_spaces where id = $1 and organization_id = $2",
+                  [goalId, organizationId],
+                );
           if (!goalResult.rows[0]) {
             throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
               goal_id: goalId,
@@ -4055,6 +4103,11 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               { artifact_version_id: versionId },
             );
           }
+          const ownerResult = await tx.query<{ organization_id: string }>(
+            "select organization_id from artifacts where id = $1",
+            [current.artifact_id],
+          );
+          assertTenant(ownerResult.rows[0]?.organization_id, ctx, "ARTIFACT_VERSION_NOT_FOUND", "Artifact version not found or not visible.", { artifact_version_id: versionId });
           if (current.status !== "draft") {
             throw new StoreError(
               "ARTIFACT_VERSION_NOT_SUBMITTABLE",
@@ -4179,6 +4232,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               task_id: input.task_id,
             });
           }
+          assertTenant(task.organization_id, ctx, "TASK_NOT_FOUND", "Task not found or not visible.", { task_id: input.task_id });
           const mandateResult = await tx.query<MandateRow>(
             "select * from mandates where id = $1",
             [input.mandate_id],
@@ -4189,6 +4243,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               mandate_id: input.mandate_id,
             });
           }
+          assertTenant(mandate.organization_id, ctx, "MANDATE_NOT_FOUND", "Mandate not found or not visible.", { mandate_id: input.mandate_id });
           if (mandate.source_space_id !== task.source_space_id) {
             throw new StoreError(
               "MANDATE_SCOPE_DENIED",
@@ -4353,6 +4408,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               execution_id: executionId,
             });
           }
+          assertTenant(executionRow.organization_id, ctx, "EXECUTION_NOT_FOUND", "Execution not found or not visible.", { execution_id: executionId });
           if (executionRow.status !== "running") {
             throw new StoreError(
               "EXECUTION_STATE_INVALID",
@@ -4643,6 +4699,7 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               execution_id: executionId,
             });
           }
+          assertTenant(current.organization_id, ctx, "EXECUTION_NOT_FOUND", "Execution not found or not visible.", { execution_id: executionId });
           if (current.status !== "running") {
             throw new StoreError(
               "EXECUTION_STATE_INVALID",
@@ -4770,6 +4827,11 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               { artifact_version_id: artifactVersionId },
             );
           }
+          const ownerResult = await tx.query<{ organization_id: string }>(
+            "select organization_id from artifacts where id = $1",
+            [versionRow.artifact_id],
+          );
+          assertTenant(ownerResult.rows[0]?.organization_id, ctx, "ARTIFACT_VERSION_NOT_FOUND", "Artifact version not found or not visible.", { artifact_version_id: artifactVersionId });
           if (Date.parse(input.completed_at) < Date.parse(input.started_at)) {
             throw new StoreError(
               "VALIDATION_FAILED",
@@ -4874,6 +4936,11 @@ function buildLiveStore(resolveDb: () => DbClient): LiveStore {
               { artifact_version_id: artifactVersionId },
             );
           }
+          const ownerResult = await tx.query<{ organization_id: string }>(
+            "select organization_id from artifacts where id = $1",
+            [versionRow.artifact_id],
+          );
+          assertTenant(ownerResult.rows[0]?.organization_id, ctx, "ARTIFACT_VERSION_NOT_FOUND", "Artifact version not found or not visible.", { artifact_version_id: artifactVersionId });
           // Mirror of acceptance_decision_guard (migration 001): version state, run
           // ownership, reviewer type. The route enforces these first; this store check is
           // the second line, the trigger the third.

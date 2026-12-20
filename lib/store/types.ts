@@ -381,7 +381,11 @@ export class StoreError extends Error {
 export interface SpaceCoordStore {
   readonly kind: "mock" | "live";
   createGoal(input: GoalCreateInput, ctx: CommandContext): Promise<CommandResult<GoalRecord>>;
-  getGoal(goalId: string): Promise<GoalRecord | null>;
+  /**
+   * Reads a Goal Space. When `organizationId` is given the read is tenant-scoped: a goal in
+   * another organization answers null (indistinguishable from missing).
+   */
+  getGoal(goalId: string, organizationId?: string): Promise<GoalRecord | null>;
   createSourceSpace(
     goalId: string,
     input: SourceSpaceCreateInput,
@@ -484,9 +488,13 @@ export interface SpaceCoordStore {
     input: DocumentCreateInput,
     ctx: CommandContext,
   ): Promise<CommandResult<DocumentRecord>>;
-  getDocument(documentId: string): Promise<DocumentRecord | null>;
-  /** Lists documents for a Goal Space. Throws GOAL_NOT_FOUND (404) for an unknown goal. */
-  listDocuments(goalId: string): Promise<DocumentRecord[]>;
+  /** Tenant-scoped when `organizationId` is given (another tenant's document answers null). */
+  getDocument(documentId: string, organizationId?: string): Promise<DocumentRecord | null>;
+  /**
+   * Lists documents for a Goal Space. Throws GOAL_NOT_FOUND (404) for an unknown goal, and
+   * for a goal outside `organizationId` when it is given.
+   */
+  listDocuments(goalId: string, organizationId?: string): Promise<DocumentRecord[]>;
   getDocumentPages(documentId: string): Promise<DocumentPageRecord[]>;
   /** Atomically advances extraction_status and, for completed, upserts one-based page rows. */
   updateDocumentExtraction(

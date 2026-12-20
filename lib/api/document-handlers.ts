@@ -277,7 +277,7 @@ export async function uploadDocumentHandler(
     },
     async (): Promise<CommandHttpResult> => {
       try {
-        const goal = await store.getGoal(goalId);
+        const goal = await store.getGoal(goalId, principal.organizationId);
         if (!goal) {
           throw new StoreError("GOAL_NOT_FOUND", "Goal Space not found or not visible.", 404, {
             goal_id: goalId,
@@ -378,7 +378,7 @@ export async function listDocumentsHandler(
     );
   }
   try {
-    const documents = await getStore().listDocuments(goalId);
+    const documents = await getStore().listDocuments(goalId, principal.organizationId);
     return jsonResponse({ goal_id: goalId, documents }, 200, requestId);
   } catch (error) {
     const mapped = mapError(error, requestId);
@@ -418,7 +418,7 @@ export async function getDocumentHandler(
   }
   try {
     const store = getStore();
-    const document = await store.getDocument(documentId);
+    const document = await store.getDocument(documentId, principal.organizationId);
     if (!document) {
       return errorResponse(
         404,
@@ -484,7 +484,7 @@ export async function extractDocumentHandler(
     },
     async (): Promise<CommandHttpResult> => {
       try {
-        const document = await store.getDocument(documentId);
+        const document = await store.getDocument(documentId, principal.organizationId);
         if (!document) {
           throw new StoreError("DOCUMENT_NOT_FOUND", "Document not found or not visible.", 404, {
             document_id: documentId,

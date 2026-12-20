@@ -14,7 +14,7 @@
  */
 
 import type { z } from "zod";
-import { getSessionPrincipal, principalHasCapability } from "../auth";
+import { getSessionPrincipal, principalHasCapability, type SessionPrincipal } from "../auth";
 import { getConfig } from "../config";
 import { getStore } from "../store";
 import { StoreError } from "../store/types";
@@ -222,7 +222,12 @@ interface QuerySpec<TInput> {
         message: string;
         details?: Record<string, unknown>;
       };
-  execute: (input: TInput) => Promise<unknown | null>;
+  /**
+   * `principal` is the authenticated caller for session-gated reads (null only when the
+   * query is `publicRead` and the caller is anonymous). Tenant-scoped reads pass
+   * `principal.organizationId` to the store so another organization's ids answer 404.
+   */
+  execute: (input: TInput, principal: SessionPrincipal | null) => Promise<unknown | null>;
 }
 
 async function handleQuery<TInput>(request: Request, spec: QuerySpec<TInput>): Promise<Response> {
@@ -253,7 +258,7 @@ async function handleQuery<TInput>(request: Request, spec: QuerySpec<TInput>): P
   }
 
   try {
-    const result = await spec.execute(parsed.value);
+    const result = await spec.execute(parsed.value, principal);
     if (result === null) {
       return errorResponse(
         404,
@@ -326,7 +331,7 @@ export async function getGoalHandler(request: Request, goalId: string): Promise<
     capability: "goal.read",
     notFoundCode: "GOAL_NOT_FOUND",
     parse: () => parseGoalIdParam(goalId),
-    execute: async (id) => getStore().getGoal(id),
+    execute: async (id, principal) => getStore().getGoal(id, principal?.organizationId),
   });
 }
 
