@@ -1,8 +1,11 @@
 # Demo video script — Fireworks Ultra-fast Buildathon (Indie track)
 
 Recorded by the builder inside HackerSquad's flow (camera + mic, in-browser). Human speaker
-required; AI voiceover is disqualifying. Target length ~3 minutes (limit pending on the rules
-page; stay under 4). Rehearse once, then record. The on-screen actions are exact; the narration
+required; AI voiceover is disqualifying. The portal says aim for 4 minutes and recording stops
+at 5, so this ~3:30 script leaves room for a pause. Rehearse once, then record. The portal
+guide asks for four things: the problem and who it affects (Beat 1), the design and how Nexus
+was used with the coding agent and model option (Beat 2), a real run on screen (Beat 3), and
+"My favorite feature about Fireworks Nexus is…" with an example (Beat 4). The on-screen actions are exact; the narration
 is your voice, first person, plain language. Do not read it robotically: know the beats.
 
 Setup before recording: browser window ~1600px, clean profile (no personal tabs, no secrets),

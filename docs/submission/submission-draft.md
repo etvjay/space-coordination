@@ -3,9 +3,28 @@
 Draft of every Builder Portal field, ready to paste. Written for someone who never watched us
 build. Verify each link as a stranger before submitting; keep the timestamped receipt.
 
+## Deadline (from the portal, 2026-12-20)
+
+The submission form closes **Sunday, December 20 at 8:59 PM PST = Monday, December 21,
+04:59 UTC**. That is the binding time (the site's /what-to-submit page). The per-builder items
+(Nexus Account ID, two Nexus screenshots, social profiles, "I'm ready to submit") and the
+per-project items (details + GitHub link, team/track/model category, one demo video recorded
+in your own voice — human speaker required, AI voiceover makes the entry ineligible) must all
+be in before it closes.
+
 ## Form fields
 
 - **Project name:** SpaceCoord — coordination and assurance for human-agent work
+- **Short description (180 characters max, paste as-is — 154 chars):** Project owners
+  coordinating humans and AI agents on one outcome: who owns each deliverable, which handoffs
+  resolved, whether agent work traces to sources.
+- **Nexus Account ID:** jaydearcadian (profile: nexus.fireworks.ai/settings/profile — keep the
+  ID visible in both screenshots, hide API keys, email and billing)
+- **How Nexus was used (usage note):** build-time: Hermes Agent, the coding agent that wrote
+  the schema, store, API and tests with me reviewing every commit, routed through Nexus Auto
+  (provider fireworks, model `auto`); in-product: the SpaceCoord agent runtime calls the same
+  `auto` router server-side for every execution, so the serving open-weight model, latency
+  and cost are recorded per execution row.
 - **Track:** Indie
 - **Model option:** Open-weight only (Nexus Auto, model `auto`; every build-time and
   in-product call was served by Fireworks-hosted open-weight models)
@@ -80,4 +99,8 @@ build. Verify each link as a stranger before submitting; keep the timestamped re
 - [ ] Repo README quickstart from a fresh clone works
 - [ ] Judging-partner consent checkbox ticked by the builder
 - [ ] "Submit for judging" pressed; receipt screenshotted with timestamp
+- [ ] Optional Nexus Resets challenges still open on the site (owner actions, 2026-12-20):
+      Challenge 01 "Record a builder intro" (open) and Challenge 03 "Submit a community demo"
+      (open — Savings tab + Usage screenshots, then the problem and demo) at
+      ultra-fast-buildathon.fireworks.ai/dashboard/get-nexus-resets
 - [ ] Live links left untouched through the judging window (no destructive re-seeds)
