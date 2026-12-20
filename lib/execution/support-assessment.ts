@@ -58,7 +58,7 @@ const SUPPORT_ASSESSMENT_JSON_SCHEMA: JsonSchema = {
         properties: {
           evidence_index: { type: "integer", minimum: 0 },
           verdict: { type: "string", enum: [...SUPPORT_VERDICTS] },
-          rationale: { type: "string", minLength: 1, maxLength: 600 },
+          rationale: { type: "string", minLength: 1, maxLength: 400 },
         },
       },
     },
@@ -73,7 +73,7 @@ const SupportAssessmentOutputSchema = z
           .object({
             evidence_index: z.number().int().min(0),
             verdict: z.enum(SUPPORT_VERDICTS),
-            rationale: z.string().min(1).max(600),
+            rationale: z.string().min(1).max(400),
           })
           .strict(),
       )
@@ -109,7 +109,7 @@ export function buildSupportAssessmentMessages(input: {
     "For each evidence item, decide whether the quoted passage, read in the context of its page, supports the rubric criterion it is attached to.",
     "Verdicts: supports (the quote directly establishes the criterion), partial (the quote is relevant but does not fully establish it), contradicts (the quote conflicts with the criterion), unclear (the quote does not address the criterion).",
     "Judge only the quoted passage and its page text. Do not use outside knowledge. Do not invent facts.",
-    "Return exactly one finding for each evidence_index supplied, with a one or two sentence rationale.",
+    "Return exactly one finding for each evidence_index supplied, with a one or two sentence rationale of at most 300 characters.",
   ].join(" ");
 
   const lines: string[] = [`Task: ${input.task_title}`, ""];
@@ -118,7 +118,7 @@ export function buildSupportAssessmentMessages(input: {
     lines.push(`Criterion: ${item.criterion_title}`);
     lines.push(`Document: ${item.document_id} page ${item.page_number}`);
     lines.push(`Quote: """${item.quote_text}"""`);
-    lines.push(`Page text (truncated to 4000 chars): """${item.page_text.slice(0, 4000)}"""`);
+    lines.push(`Page text (truncated to 2500 chars): """${item.page_text.slice(0, 2500)}"""`);
     lines.push("");
   }
   return [
@@ -256,7 +256,7 @@ export async function runSupportAssessment(
       items,
     }),
     temperature: 0,
-    max_tokens: 2000,
+    max_tokens: 4000,
     response_format: jsonSchemaResponseFormat(
       SUPPORT_ASSESSMENT_SCHEMA_NAME,
       SUPPORT_ASSESSMENT_JSON_SCHEMA,
@@ -264,6 +264,11 @@ export async function runSupportAssessment(
     idempotencyKey: `spacecoord-support-${deps.artifactVersionId}-${randomUUID()}`,
   });
 
+  if (response.finishReason === "length") {
+    throw new SupportAssessmentOutputError(
+      "Model output was truncated (finish_reason=length); no assessment was recorded.",
+    );
+  }
   const findings = parseSupportAssessmentOutput(response.content, items);
   const recorded = await deps.store.recordAdvisoryAssessment(
     deps.artifactVersionId,
