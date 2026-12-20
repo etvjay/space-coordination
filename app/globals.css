@@ -2458,6 +2458,9 @@ a.tab:hover {
   margin-top: var(--s-5);
   max-width: 64ch;
 }
+.nowrap {
+  white-space: nowrap;
+}
 
 .signin-required .empty {
   padding: var(--s-5) var(--s-2);

@@ -222,6 +222,7 @@ export default function SignUpPage() {
             autoComplete="new-password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
+            placeholder="At least 8 characters"
             minLength={8}
             required
           />
@@ -256,8 +257,9 @@ export default function SignUpPage() {
       )}
 
       <p className="small muted signin-demo-note">
-        Already have an account? <Link href="/signin">Sign in</Link>. The demo account
-        (demo-owner@spacecoord.example) uses the same sign-in form.
+        Already have an account? <Link href="/signin">Sign in</Link>. The demo account{" "}
+        <span className="nowrap">demo-owner@spacecoord.example</span> uses the same sign-in
+        form.
       </p>
     </div>
   );

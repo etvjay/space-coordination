@@ -1,6 +1,7 @@
 "use client";
 
 import Link from "next/link";
+import { usePathname } from "next/navigation";
 import { signOut, useSession } from "@/components/session";
 
 /**
@@ -12,6 +13,7 @@ import { signOut, useSession } from "@/components/session";
  */
 export function SessionNav() {
   const { session, expired, hydrated } = useSession();
+  const pathname = usePathname();
   const signedIn = session !== null && !expired;
 
   return (
@@ -51,12 +53,16 @@ export function SessionNav() {
                 session expired
               </span>
             ) : null}
-            <Link href="/signin" className="nav-link nav-signin">
-              Sign in
-            </Link>
-            <Link href="/signup" className="nav-link nav-secondary">
-              Sign up
-            </Link>
+            {pathname === "/signin" ? null : (
+              <Link href="/signin" className="nav-link nav-signin">
+                Sign in
+              </Link>
+            )}
+            {pathname === "/signup" ? null : (
+              <Link href="/signup" className="nav-link nav-secondary">
+                Sign up
+              </Link>
+            )}
           </>
         )}
       </span>

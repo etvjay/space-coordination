@@ -176,6 +176,7 @@ export default function SignInPage() {
             autoComplete="current-password"
             value={password}
             onChange={(event) => setPassword(event.target.value)}
+            placeholder="Your password"
             required
           />
 
