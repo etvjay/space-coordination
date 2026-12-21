@@ -22,14 +22,21 @@ Do not edit the numbers.
 
 ## Short note linking Nexus activity to the project (paste into the submission)
 
-> Nexus activity on this account is SpaceCoord, end to end. Build time: the coding agent
-> (Hermes Agent) routed through Nexus Auto planned and wrote the repo (schema, store, API,
-> tests) with me reviewing every commit. Runtime: the product's own due-diligence agent calls
-> Nexus Auto server-side (model "auto", open-weight models only) — every live execution in the
-> demo (glm-5p3, deepseek-v4p1-flash-1214-ultrafast) went through Nexus, with per-execution
-> cost recorded on the execution rows in the app's own database. The Analytics screenshot
-> covers both build-time and in-product traffic in the window; the Savings screenshot shows
-> the estimated savings versus list pricing.
+Portal question: "How did you use Nexus on this project? Describe one task and what it contributed."
+
+Paste (1,129 chars):
+
+> I used Nexus two ways, both through the Auto router with model auto and open-weight models only.
+>
+> Build time: Hermes Agent, my coding agent, ran on Nexus Auto for the whole build with me reviewing every commit. It planned the schema and wrote the store, the API, the runtime adapter registry and the test suite (49 files, 425 tests, CI green).
+>
+> In the product: every SpaceCoord agent execution calls the same auto router server-side. Each execution row records the runtime that served it, the model that answered, token counts, provider-reported cost and latency.
+>
+> One task: the live evaluation of Pegasystems' published Data Processing Addendum (23 pages, 638 KB). The due-diligence agent requested model auto; Nexus served deepseek-v4p1-flash-1214-ultrafast, 17,156 input and 4,586 output tokens, $0.0133, 4.8 seconds. It produced 8 page-anchored quotes covering all 3 rubric criteria (subprocessor disclosure, data residency, breach notification), deterministic verification passed with 23 of 23 page hashes intact, and a human accepted the draft. The runtime, model, cost and latency are shown on the goal's Performance page.
+
+Shorter version if the field is capped (584 chars):
+
+> Through Nexus Auto (model auto, open-weight only) two ways: Hermes Agent, my coding agent, built the repo on Nexus Auto with me reviewing every commit, and the product's agent runtime calls the same auto router server-side for every execution. One task: evaluating Pegasystems' published Data Processing Addendum (23 pages). Nexus served deepseek-v4p1-flash-1214-ultrafast, 17,156 input and 4,586 output tokens, $0.0133, 4.8 seconds; the run produced 8 page-anchored quotes covering all 3 rubric criteria, verification passed with 23 of 23 page hashes intact, and a human accepted it.
 
 ## Where these go in the submission
 
